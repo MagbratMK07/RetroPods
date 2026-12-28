@@ -64,6 +64,14 @@ export class CashfreeGateway implements PaymentGateway {
     const gatewayOrderId = `CF_${input.orderNumber}_${Date.now().toString(36).toUpperCase()}`;
     const phoneDigits = input.customer.phone.replace(/\D/g, '').slice(-10);
 
+    const returnSeparator = input.returnUrl.includes('?') ? '&' : '?';
+    const orderMeta: Record<string, string> = {
+      return_url: `${input.returnUrl}${returnSeparator}order_id={order_id}`,
+    };
+    if (input.notifyUrl.startsWith('https://')) {
+      orderMeta.notify_url = input.notifyUrl;
+    }
+
     const response = await this.fetchImpl(`${this.baseUrl}/orders`, {
       method: 'POST',
       headers: this.getHeaders(),
@@ -77,10 +85,7 @@ export class CashfreeGateway implements PaymentGateway {
           customer_email: input.customer.email,
           customer_phone: phoneDigits.length === 10 ? phoneDigits : '9999999999',
         },
-        order_meta: {
-          return_url: `${input.returnUrl}?order_id={order_id}`,
-          notify_url: input.notifyUrl,
-        },
+        order_meta: orderMeta,
         order_note: `RetroPods ${input.purpose} for ${input.orderNumber}`,
       }),
     });
