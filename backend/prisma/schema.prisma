@@ -157,6 +157,7 @@ model ProductImage {
   variant ProductVariant? @relation(fields: [variantId], references: [id], onDelete: SetNull)
 
   @@index([productId, sortOrder])
+  @@index([variantId])
 }
 
 model WishlistItem {
@@ -171,6 +172,8 @@ model WishlistItem {
   variant ProductVariant? @relation(fields: [variantId], references: [id], onDelete: SetNull)
 
   @@unique([userId, productId])
+  @@index([productId])
+  @@index([variantId])
 }
 
 model CartItem {
@@ -185,6 +188,7 @@ model CartItem {
   variant ProductVariant @relation(fields: [variantId], references: [id], onDelete: Cascade)
 
   @@unique([userId, variantId])
+  @@index([variantId])
 }
 
 model Order {
@@ -272,6 +276,8 @@ model OrderItem {
   variant ProductVariant? @relation(fields: [variantId], references: [id], onDelete: SetNull)
 
   @@index([orderId])
+  @@index([productId])
+  @@index([variantId])
 }
 
 model PaymentTransaction {
@@ -333,6 +339,7 @@ model CancellationRequest {
   user  User? @relation(fields: [userId], references: [id], onDelete: SetNull)
 
   @@index([orderId, status])
+  @@index([userId])
 }
 
 model Review {
@@ -353,6 +360,7 @@ model Review {
 
   @@unique([userId, productId])
   @@index([productId, createdAt])
+  @@index([orderId])
 }
 
 model StoreSettings {

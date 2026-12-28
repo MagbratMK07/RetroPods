@@ -8,7 +8,7 @@ export interface WhatsAppSendResult {
 }
 
 export function buildWhatsAppSupportUrl(supportNumber: string, message: string): string {
-  const cleanNum = supportNumber.replace(/\D/g, '');
+  const cleanNum = normalizeIndianPhone(supportNumber) || '919999999999';
   return `https://wa.me/${cleanNum}?text=${encodeURIComponent(message)}`;
 }
 

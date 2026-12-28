@@ -19,6 +19,33 @@ export const allowedOrigins = new Set(
     .concat([env.APP_URL, 'http://localhost:5173', 'http://127.0.0.1:5173', ...vercelOrigins])
 );
 
+export function getHttpsRequestOrigin(
+  req: Pick<Request, 'headers'> & { secure?: boolean }
+): string | null {
+  const rawProto = req.headers['x-forwarded-proto'];
+  const proto = Array.isArray(rawProto) ? rawProto[0] : rawProto;
+  const rawHost = req.headers['x-forwarded-host'] ?? req.headers.host;
+  const host = (Array.isArray(rawHost) ? rawHost[0] : rawHost)?.split(',')[0]?.trim();
+  if (!host) return null;
+  if (proto?.split(',')[0]?.trim() === 'https' || req.secure) {
+    return `https://${host}`;
+  }
+  return null;
+}
+
+export function isAllowedOrigin(
+  origin: string | undefined,
+  req?: Pick<Request, 'headers'> & { secure?: boolean }
+): boolean {
+  if (!origin) return true;
+  if (allowedOrigins.has(origin)) return true;
+  if (req) {
+    const reqOrigin = getHttpsRequestOrigin(req);
+    if (reqOrigin && origin === reqOrigin) return true;
+  }
+  return false;
+}
+
 export function csrfOriginProtection(req: Request, _res: Response, next: NextFunction) {
   const safeMethods = new Set(['GET', 'HEAD', 'OPTIONS']);
   if (safeMethods.has(req.method)) return next();
@@ -27,7 +54,7 @@ export function csrfOriginProtection(req: Request, _res: Response, next: NextFun
   if (req.path.startsWith('/api/payments/webhook')) return next();
 
   const origin = req.headers.origin;
-  if (origin && !allowedOrigins.has(origin)) {
+  if (origin && !isAllowedOrigin(origin, req)) {
     return next(new ForbiddenError('Origin blocked by CSRF policy.', 'CSRF_ORIGIN_MISMATCH'));
   }
 
@@ -35,7 +62,7 @@ export function csrfOriginProtection(req: Request, _res: Response, next: NextFun
   if (!origin && referer) {
     try {
       const refOrigin = new URL(referer).origin;
-      if (!allowedOrigins.has(refOrigin)) {
+      if (!isAllowedOrigin(refOrigin, req)) {
         return next(new ForbiddenError('Referer blocked by CSRF policy.', 'CSRF_REFERER_MISMATCH'));
       }
     } catch {

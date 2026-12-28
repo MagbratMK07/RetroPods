@@ -35,7 +35,10 @@ export function formatStatusLabel(status: string): string {
 }
 
 export function buildWhatsAppLink(whatsappNumber: string, message: string): string {
-  const digits = whatsappNumber.replace(/\D/g, '') || '919999999999';
+  let digits = whatsappNumber.replace(/\D/g, '') || '919999999999';
+  if (digits.length === 10 && /^[6-9]/.test(digits)) {
+    digits = `91${digits}`;
+  }
   return `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
 }
 

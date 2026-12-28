@@ -9,7 +9,7 @@ import { apiRequest } from '../lib/api';
 type AuthMode = 'email_login' | 'email_register' | 'mobile_otp';
 
 export function LoginPage() {
-  const { user, logoutCustomer, refreshAuthAndData } = useStore();
+  const { config, user, logoutCustomer, refreshAuthAndData } = useStore();
   const navigate = useNavigate();
 
   const [mode, setMode] = useState<AuthMode>('email_login');
@@ -265,6 +265,12 @@ export function LoginPage() {
               </div>
             </div>
 
+            {config && !config.integrations.whatsappCloudConfigured && (
+              <div className="rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-2.5 text-xs text-amber-900">
+                WhatsApp OTP delivery is not configured on this server yet. Please use{' '}
+                <strong>Email Sign In / Register</strong> or <strong>Google Sign-In</strong>.
+              </div>
+            )}
             {otpNotice && (
               <div className="rounded-xl bg-blue-50 border border-blue-200 px-3 py-2 text-xs text-brand-blue">
                 {otpNotice}

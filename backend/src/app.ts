@@ -8,10 +8,10 @@ import { fileURLToPath } from 'node:url';
 import helmet from 'helmet';
 import { env } from './config/env.js';
 import {
-  allowedOrigins,
   csrfOriginProtection,
   generalApiLimiter,
   globalErrorHandler,
+  isAllowedOrigin,
 } from './middleware/security.js';
 import { adminRouter } from './modules/admin/admin.routes.js';
 import { adminAuthRouter } from './modules/admin/adminAuth.routes.js';
@@ -41,14 +41,12 @@ export function createApp() {
   );
 
   app.use(
-    cors({
-      origin: (origin, callback) => {
-        if (!origin || allowedOrigins.has(origin)) {
-          return callback(null, true);
-        }
-        return callback(new Error('Origin not allowed by CORS'));
-      },
-      credentials: true,
+    cors((req, callback) => {
+      const origin = req.headers.origin;
+      if (isAllowedOrigin(origin, req as Request)) {
+        return callback(null, { origin: true, credentials: true });
+      }
+      return callback(new Error('Origin not allowed by CORS'));
     })
   );
 

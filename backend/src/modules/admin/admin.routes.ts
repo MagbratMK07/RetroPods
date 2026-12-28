@@ -16,7 +16,7 @@ import {
   NotFoundError,
   asyncHandler,
 } from '../../utils/errors.js';
-import { slugify } from '../../utils/slug.js';
+import { normalizeIndianPhone, slugify } from '../../utils/slug.js';
 import { productIncludeConfig, serializeProduct } from '../products/product.serializer.js';
 import { buildOrderReceipt } from '../orders/receipt.helper.js';
 
@@ -1208,10 +1208,12 @@ adminRouter.patch(
   validateBody(updateSettingsSchema),
   asyncHandler(async (req, res) => {
     const body = req.body as z.infer<typeof updateSettingsSchema>;
+    const normalizedWhatsapp = normalizeIndianPhone(body.whatsappNumber) || body.whatsappNumber;
     const updated = await prisma.storeSettings.update({
       where: { id: 'default' },
       data: {
         ...body,
+        whatsappNumber: normalizedWhatsapp,
         announcementBanner: body.announcementBanner || null,
         gstin: body.gstin || null,
         gstLegalName: body.gstLegalName || null,

@@ -114,11 +114,17 @@ export function CheckoutPage() {
   const [acceptedNoReturnPolicy, setAcceptedNoReturnPolicy] = useState(false);
   const [notes, setNotes] = useState('');
 
-  const [idempotencyKey] = useState(() =>
-    typeof crypto !== 'undefined' && crypto.randomUUID
-      ? crypto.randomUUID()
-      : `rp_${Date.now()}_${Math.random().toString(36).slice(2)}`
-  );
+function createIdempotencyKey() {
+  return typeof crypto !== 'undefined' && crypto.randomUUID
+    ? crypto.randomUUID()
+    : `rp_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+}
+
+  const [idempotencyKey, setIdempotencyKey] = useState(createIdempotencyKey);
+
+  useEffect(() => {
+    setIdempotencyKey(createIdempotencyKey());
+  }, [checkoutLines, paymentMethod, shippingState, shippingPinCode]);
 
   const [preview, setPreview] = useState<PreviewResponse | null>(null);
   const [coverageMsg, setCoverageMsg] = useState<{ eligible: boolean; message: string } | null>(
@@ -224,6 +230,10 @@ export function CheckoutPage() {
         ? `&token=${encodeURIComponent(initRes.guestAccessToken)}`
         : '';
 
+      if (!initRes.payment || !initRes.payment.gatewayOrderId) {
+        throw new Error('Payment session could not be initialized. Please try again.');
+      }
+
       // Launch real Payment Gateway SDK (Cashfree or Razorpay)
       if (initRes.payment.provider === 'cashfree') {
         await loadExternalScript('https://sdk.cashfree.com/js/v3/cashfree.js');
@@ -233,10 +243,12 @@ export function CheckoutPage() {
         const cf = window.Cashfree({
           mode: initRes.payment.environment === 'live' ? 'production' : 'sandbox',
         });
-        await cf.checkout({
+        const cfResult = (await cf.checkout({
           paymentSessionId: initRes.payment.paymentSessionId,
           redirectTarget: '_modal',
-        });
+        })) as
+          | { error?: { message?: string }; redirect?: boolean; paymentDetails?: { paymentMessage?: string } }
+          | undefined;
 
         // After modal completes/closes, verify server-side directly with Cashfree API
         const verifyRes = await apiRequest<{
@@ -247,6 +259,12 @@ export function CheckoutPage() {
           method: 'POST',
           body: JSON.stringify({ gatewayOrderId: initRes.payment.gatewayOrderId }),
         });
+
+        if (!verifyRes.paid && cfResult?.error?.message) {
+          throw new Error(
+            `${cfResult.error.message} (If this persists on live mode, confirm your domain is whitelisted in Cashfree Dashboard.)`
+          );
+        }
 
         if (verifyRes.paid && !isBuyNow) {
           await clearCart().catch(() => {});

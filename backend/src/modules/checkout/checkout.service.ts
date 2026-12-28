@@ -124,6 +124,7 @@ export interface InitiateCheckoutInput {
   acceptedNoReturnPolicy: boolean;
   notes?: string | null;
   preferredProvider?: GatewayProviderName;
+  publicOrigin?: string;
 }
 
 export async function initiateCheckout(input: InitiateCheckoutInput) {
@@ -145,24 +146,29 @@ export async function initiateCheckout(input: InitiateCheckoutInput) {
 
   if (existingOrder) {
     const latestPay = existingOrder.payments[0];
-    return {
-      reusedIdempotentOrder: true,
-      order: existingOrder,
-      payment: latestPay
-        ? {
-            provider: latestPay.provider,
-            environment: latestPay.environment,
-            gatewayOrderId: latestPay.gatewayOrderId,
-            paymentSessionId: latestPay.gatewaySessionId,
-            publicKeyId:
-              latestPay.provider === 'razorpay' ? env.RAZORPAY_KEY_ID || undefined : undefined,
-            amountInr: latestPay.amountInr,
-            amountSubunit: latestPay.amountInr * 100,
-            currency: 'INR',
-          }
-        : null,
-      guestAccessToken: null,
-    };
+    if (latestPay) {
+      return {
+        reusedIdempotentOrder: true,
+        order: existingOrder,
+        payment: {
+          provider: latestPay.provider,
+          environment: latestPay.environment,
+          gatewayOrderId: latestPay.gatewayOrderId,
+          paymentSessionId: latestPay.gatewaySessionId,
+          publicKeyId:
+            latestPay.provider === 'razorpay' ? env.RAZORPAY_KEY_ID || undefined : undefined,
+          amountInr: latestPay.amountInr,
+          amountSubunit: latestPay.amountInr * 100,
+          currency: 'INR',
+        },
+        guestAccessToken: null,
+      };
+    }
+    // Previous initialization failed before a payment session existed; release key so retry succeeds
+    await prisma.order.update({
+      where: { id: existingOrder.id },
+      data: { idempotencyKey: `${existingOrder.idempotencyKey}__stale_${Date.now()}` },
+    });
   }
 
   const { resolvedItems, pricing, settings } = await validateAndPriceLines(
@@ -270,6 +276,12 @@ export async function initiateCheckout(input: InitiateCheckoutInput) {
   });
 
   const purpose = input.paymentMethod === 'COD' ? 'COD_ADVANCE' : 'FULL_PAYMENT';
+  const resolvedAppUrl = input.publicOrigin?.startsWith('https://')
+    ? input.publicOrigin
+    : env.APP_URL;
+  const resolvedBackendUrl = input.publicOrigin?.startsWith('https://')
+    ? input.publicOrigin
+    : env.BACKEND_URL;
 
   let gatewayOrder;
   try {
@@ -284,18 +296,19 @@ export async function initiateCheckout(input: InitiateCheckoutInput) {
         email: createdOrder.customerEmail,
         phone: createdOrder.customerPhone,
       },
-      returnUrl: `${env.APP_URL}/checkout/status?orderNumber=${encodeURIComponent(
+      returnUrl: `${resolvedAppUrl}/checkout/status?orderNumber=${encodeURIComponent(
         createdOrder.orderNumber
       )}${rawGuestToken ? `&token=${encodeURIComponent(rawGuestToken)}` : ''}`,
-      notifyUrl: `${env.BACKEND_URL}/api/payments/webhook/${gateway.provider}`,
+      notifyUrl: `${resolvedBackendUrl}/api/payments/webhook/${gateway.provider}`,
     });
   } catch (err) {
-    // Cleanly mark transaction failed; stock was never decremented!
+    // Cleanly mark transaction failed and free idempotencyKey so customer can retry; stock was never decremented!
     await prisma.order.update({
       where: { id: createdOrder.id },
       data: {
         orderStatus: 'CANCELLED',
         cancelledAt: new Date(),
+        idempotencyKey: `${createdOrder.idempotencyKey}__failed_${Date.now()}`,
         timelineEvents: {
           create: {
             status: 'CANCELLED',

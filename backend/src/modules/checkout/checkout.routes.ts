@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { optionalCustomerAuth } from '../../middleware/auth.js';
-import { validateBody } from '../../middleware/security.js';
+import { getHttpsRequestOrigin, validateBody } from '../../middleware/security.js';
 import { asyncHandler } from '../../utils/errors.js';
 import { validateDeliveryCoverage } from '../../utils/pricing.js';
 import { isValidIndianMobile } from '../../utils/slug.js';
@@ -92,6 +92,7 @@ checkoutRouter.post(
     const result = await initiateCheckout({
       ...body,
       userId: req.customer?.id,
+      publicOrigin: getHttpsRequestOrigin(req) ?? undefined,
     });
 
     res.status(result.reusedIdempotentOrder ? 200 : 201).json({

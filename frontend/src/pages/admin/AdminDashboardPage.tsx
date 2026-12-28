@@ -16,10 +16,10 @@ import {
   Truck,
   XCircle,
 } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { RetroPodsLogo } from '../../components/RetroPodsLogo';
-import { apiRequest } from '../../lib/api';
+import { ApiError, apiRequest } from '../../lib/api';
 import { formatDate, formatInr, formatStatusLabel } from '../../lib/format';
 import type { Category, Order, Product } from '../../types/api';
 import { AdminProductModal } from './AdminProductModal';
@@ -142,20 +142,26 @@ export function AdminDashboardPage() {
     trackingUrl: '',
   });
   const [bannerMsg, setBannerMsg] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const [pwForm, setPwForm] = useState({ currentPassword: '', newPassword: '' });
   const [pwStatus, setPwStatus] = useState<string | null>(null);
 
-  const loadAll = useCallback(async () => {
-    const [ov, prods, cats, ords, cancels, sets, logs] = await Promise.all([
+  const filterRef = useRef({ orderFilterStatus, orderSearch });
+  filterRef.current = { orderFilterStatus, orderSearch };
+
+  const loadOrders = useCallback(async (status = filterRef.current.orderFilterStatus, search = filterRef.current.orderSearch) => {
+    const ords = await apiRequest<Order[]>(
+      `/admin/orders?orderStatus=${encodeURIComponent(status)}&search=${encodeURIComponent(search)}`
+    );
+    setOrders(ords);
+  }, []);
+
+  const loadCore = useCallback(async () => {
+    const [ov, prods, cats, cancels, sets, logs] = await Promise.all([
       apiRequest<OverviewData>('/admin/overview'),
       apiRequest<Product[]>('/admin/products'),
       apiRequest<Category[]>('/admin/categories'),
-      apiRequest<Order[]>(
-        `/admin/orders?orderStatus=${encodeURIComponent(orderFilterStatus)}&search=${encodeURIComponent(
-          orderSearch
-        )}`
-      ),
       apiRequest<CancellationRow[]>('/admin/cancellations'),
       apiRequest<AdminSettingsPayload>('/admin/settings'),
       apiRequest<typeof notificationLogs>('/admin/notifications'),
@@ -163,22 +169,46 @@ export function AdminDashboardPage() {
     setOverview(ov);
     setProducts(prods);
     setCategories(cats);
-    setOrders(ords);
     setCancellations(cancels);
     setSettingsData(sets);
     setNotificationLogs(logs);
-  }, [orderFilterStatus, orderSearch]);
+  }, []);
+
+  const loadAll = useCallback(async () => {
+    await Promise.all([loadCore(), loadOrders()]);
+  }, [loadCore, loadOrders]);
 
   useEffect(() => {
+    let active = true;
+    setLoadError(null);
     apiRequest<{ admin: { id: string; name: string; email: string } }>('/admin/auth/me')
       .then((res) => {
+        if (!active) return;
         setAdminUser(res.admin);
         return loadAll();
       })
-      .catch(() => {
-        navigate('/admin/login');
+      .catch((err) => {
+        if (!active) return;
+        if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+          navigate('/admin/login');
+          return;
+        }
+        setLoadError(err instanceof Error ? err.message : 'Unable to load admin dashboard data.');
       });
+    return () => {
+      active = false;
+    };
   }, [navigate, loadAll]);
+
+  useEffect(() => {
+    if (!adminUser) return;
+    const timer = window.setTimeout(() => {
+      loadOrders(orderFilterStatus, orderSearch).catch((err) => {
+        setBannerMsg(err instanceof Error ? err.message : 'Failed to refresh orders.');
+      });
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [adminUser, orderFilterStatus, orderSearch, loadOrders]);
 
   const handleLogout = async () => {
     await apiRequest('/admin/auth/logout', { method: 'POST' });
@@ -301,6 +331,26 @@ export function AdminDashboardPage() {
       setPwStatus(err instanceof Error ? err.message : 'Password change failed.');
     }
   };
+
+  if (loadError && (!adminUser || !overview)) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center gap-4 px-4 text-center">
+        <p className="text-sm font-medium text-red-700">{loadError}</p>
+        <button
+          type="button"
+          onClick={() => {
+            setLoadError(null);
+            loadAll().catch((err) =>
+              setLoadError(err instanceof Error ? err.message : 'Unable to load admin dashboard.')
+            );
+          }}
+          className="px-5 py-2.5 rounded-full bg-brand-black text-white text-xs font-semibold"
+        >
+          Retry Loading Console
+        </button>
+      </div>
+    );
+  }
 
   if (!adminUser || !overview) {
     return (
