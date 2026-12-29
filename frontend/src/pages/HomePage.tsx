@@ -56,15 +56,15 @@ export function HomePage() {
     let active = true;
     async function loadHomeProducts() {
       try {
-        const [featRes, newRes, bestRes] = await Promise.all([
-          apiRequest<{ items: Product[] }>('/products?featured=true&limit=4'),
-          apiRequest<{ items: Product[] }>('/products?sort=newest&limit=4'),
-          apiRequest<{ items: Product[] }>('/products?sort=popularity&limit=4'),
-        ]);
+        const res = await apiRequest<{
+          featured: Product[];
+          newArrivals: Product[];
+          bestSellers: Product[];
+        }>('/products/home', { omitCredentials: true });
         if (!active) return;
-        setFeatured(featRes.items || []);
-        setNewArrivals(newRes.items || []);
-        setBestSellers(bestRes.items || []);
+        setFeatured(res.featured || []);
+        setNewArrivals(res.newArrivals || []);
+        setBestSellers(res.bestSellers || []);
       } catch {
         // Leave empty gracefully
       } finally {

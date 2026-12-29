@@ -1,7 +1,7 @@
 import { BatteryCharging, Heart, Star } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useStore } from '../context/StoreContext';
-import { formatCondition, formatCosmetic, formatInr } from '../lib/format';
+import { formatCondition, formatCosmetic, formatInr, optimizeImageUrl } from '../lib/format';
 import type { Product } from '../types/api';
 
 export function IpodFallbackArtwork({ name }: { name: string }) {
@@ -47,10 +47,11 @@ export function ProductCard({ product }: { product: Product }) {
       <div className="relative aspect-[4/3] bg-brand-metallic overflow-hidden">
         {product.primaryImage ? (
           <img
-            src={product.primaryImage.url}
+            src={optimizeImageUrl(product.primaryImage.url, 640)}
             alt={product.primaryImage.altText || product.name}
             className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-500"
             loading="lazy"
+            decoding="async"
           />
         ) : (
           <IpodFallbackArtwork name={product.name} />

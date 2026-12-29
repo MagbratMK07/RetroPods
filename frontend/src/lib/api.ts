@@ -13,20 +13,25 @@ export class ApiError extends Error {
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || '/api';
 
+export interface ApiRequestOptions extends RequestInit {
+  omitCredentials?: boolean;
+}
+
 export async function apiRequest<T>(
   path: string,
-  options: RequestInit = {}
+  options: ApiRequestOptions = {}
 ): Promise<T> {
-  const isFormData = options.body instanceof FormData;
+  const { omitCredentials, ...fetchOpts } = options;
+  const isFormData = fetchOpts.body instanceof FormData;
   const headers: Record<string, string> = {
     ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
-    ...((options.headers as Record<string, string>) || {}),
+    ...((fetchOpts.headers as Record<string, string>) || {}),
   };
 
   const response = await fetch(`${API_BASE}${path}`, {
-    ...options,
+    ...fetchOpts,
     headers,
-    credentials: 'include',
+    credentials: omitCredentials ? 'omit' : 'include',
   });
 
   const payload = (await response.json().catch(() => ({}))) as {

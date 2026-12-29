@@ -2,7 +2,7 @@ import { ArrowRight, ShoppingBag, Trash2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { IpodFallbackArtwork } from '../components/ProductCard';
 import { useStore } from '../context/StoreContext';
-import { formatCondition, formatInr } from '../lib/format';
+import { formatCondition, formatInr, optimizeImageUrl } from '../lib/format';
 
 export function CartPage() {
   const { config, cartItems, updateCartQuantity, removeFromCart } = useStore();
@@ -45,7 +45,13 @@ export function CartPage() {
                   className="w-full sm:w-32 h-28 rounded-xl overflow-hidden bg-brand-metallic shrink-0"
                 >
                   {item.imageUrl ? (
-                    <img src={item.imageUrl} alt={item.productName} className="w-full h-full object-cover" />
+                    <img
+                      src={optimizeImageUrl(item.imageUrl, 320)}
+                      alt={item.productName}
+                      className="w-full h-full object-cover"
+                      loading="lazy"
+                      decoding="async"
+                    />
                   ) : (
                     <IpodFallbackArtwork name={item.productName} />
                   )}

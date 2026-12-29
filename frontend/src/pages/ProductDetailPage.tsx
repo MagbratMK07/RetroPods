@@ -20,6 +20,7 @@ import {
   formatCosmetic,
   formatDate,
   formatInr,
+  optimizeImageUrl,
 } from '../lib/format';
 import type { Product, ProductVariant, ReviewItem } from '../types/api';
 
@@ -66,7 +67,8 @@ export function ProductDetailPage() {
       setErrorMsg(null);
       try {
         const res = await apiRequest<{ product: Product; relatedProducts: Product[] }>(
-          `/products/${slug}`
+          `/products/${slug}`,
+          { omitCredentials: true }
         );
         if (!active) return;
         setProduct(res.product);
@@ -86,7 +88,7 @@ export function ProductDetailPage() {
           averageRating: number;
           totalCount: number;
           reviews: ReviewItem[];
-        }>(`/reviews/product/${res.product.id}`);
+        }>(`/reviews/product/${res.product.id}`, { omitCredentials: true });
         if (active) setReviewsData(rev);
       } catch (err) {
         if (active) setErrorMsg(err instanceof Error ? err.message : 'Product unavailable.');
@@ -127,7 +129,9 @@ export function ProductDetailPage() {
       setRecentlyViewed([]);
       return;
     }
-    apiRequest<Product[]>(`/products/batch?ids=${encodeURIComponent(otherIds.join(','))}`)
+    apiRequest<Product[]>(`/products/batch?ids=${encodeURIComponent(otherIds.join(','))}`, {
+      omitCredentials: true,
+    })
       .then((list) => setRecentlyViewed(list || []))
       .catch(() => {});
   }, [product, recentlyViewedIds]);
@@ -211,9 +215,11 @@ export function ProductDetailPage() {
           <div className="aspect-[4/3] rounded-3xl overflow-hidden bg-brand-metallic border border-neutral-200 relative">
             {currentImg ? (
               <img
-                src={currentImg.url}
+                src={optimizeImageUrl(currentImg.url, 1200)}
                 alt={currentImg.altText || product.name}
                 className="w-full h-full object-cover"
+                decoding="async"
+                fetchPriority="high"
               />
             ) : (
               <IpodFallbackArtwork name={product.name} />
@@ -237,7 +243,13 @@ export function ProductDetailPage() {
                     idx === selectedImgIdx ? 'border-brand-blue' : 'border-neutral-200 opacity-75 hover:opacity-100'
                   }`}
                 >
-                  <img src={img.url} alt={img.altText || ''} className="w-full h-full object-cover" />
+                  <img
+                    src={optimizeImageUrl(img.url, 240)}
+                    alt={img.altText || ''}
+                    className="w-full h-full object-cover"
+                    loading="lazy"
+                    decoding="async"
+                  />
                 </button>
               ))}
             </div>

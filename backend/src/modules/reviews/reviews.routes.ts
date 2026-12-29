@@ -51,6 +51,7 @@ reviewsRouter.get(
     const averageRating =
       count > 0 ? Number((reviews.reduce((s, r) => s + r.rating, 0) / count).toFixed(1)) : 0;
 
+    res.setHeader('Cache-Control', 'public, max-age=5, s-maxage=20, stale-while-revalidate=120');
     res.json({
       success: true,
       data: {

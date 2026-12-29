@@ -12,15 +12,18 @@ The repository separates **Frontend**, **Backend**, **Database**, and **External
 
 ```text
 IPOD/
+├── api/
+│   └── index.mjs               # Vercel serverless Express entrypoint
 ├── frontend/                   # React 18 + TypeScript + Vite + Tailwind CSS storefront & admin UI
 │   └── src/
 │       ├── components/         # Original RetroPods SVG logo, interactive Click-Wheel hero, Navbar, Footer, Cards
 │       ├── context/            # Global auth, cart (DB + guest sync), wishlist, recently viewed
-│       ├── lib/                # Typed fetch wrapper, INR & status formatters
-│       └── pages/              # 18+ Storefront, Account, Checkout, Order Tracking, Receipt & Admin pages
+│       ├── lib/                # Typed fetch wrapper, Cloudinary URL optimizer, INR & status formatters
+│       └── pages/              # Code-split Storefront, Account, Checkout, Order Tracking, Receipt & Admin pages
 ├── backend/                    # Node.js + Express + TypeScript REST API
 │   ├── prisma/
-│   │   ├── schema.prisma       # Relational DB schema (SQLite local default, PostgreSQL ready)
+│   │   ├── schema.prisma       # Local SQLite schema
+│   │   ├── schema.postgresql.prisma # Production PostgreSQL schema (Vercel + Supabase)
 │   │   └── seed.ts             # Seeds categories, StoreSettings & single predefined ADMIN account ONLY
 │   ├── src/
 │   │   ├── config/             # Zod env validation & secret-redacting logger
@@ -37,7 +40,9 @@ IPOD/
 ├── docs/
 │   └── payment-gateway-evaluation.md
 ├── scripts/
-│   └── dev.mjs                 # Cross-platform local dev runner (backend + frontend)
+│   ├── dev.mjs                 # Cross-platform local dev runner (backend + frontend)
+│   └── git-sync.mjs            # Clean git add/commit/push helper with .env/.db guard
+├── vercel.json                 # Vercel build, bom1 function region, Fluid Compute, and CDN/COOP headers
 └── .env.example                # Complete environment configuration template
 ```
 
@@ -218,22 +223,17 @@ The automated test suite verifies:
 
 ---
 
-## 12. Future Production Deployment Guide
+## 12. Production Deployment (Vercel + Supabase PostgreSQL)
 
-1. **Switch Database to PostgreSQL:**
-   - Update `provider = "postgresql"` in `backend/prisma/schema.prisma`.
-   - Provision managed PostgreSQL (Neon, Supabase, RDS, or Railway) and set `DATABASE_URL`.
-   - Generate and apply production migrations (`npx prisma migrate deploy`) and run `npm run db:seed`.
-2. **Harden Production Environment Variables:**
-   - Set `NODE_ENV=production`, `COOKIE_SECURE=true`, strong 64-char random secrets for `JWT_CUSTOMER_SECRET`, `JWT_ADMIN_SECRET`, `OTP_HMAC_SECRET`, and a strong `ADMIN_INITIAL_PASSWORD`.
-   - Set `ALLOW_LOCAL_DEV_OTP_CONSOLE=false`.
-   - Set `PAYMENT_ENV=live` with live Cashfree/Razorpay credentials and verified production webhook URLs.
-   - Configure Cloudinary, SMTP, Meta WhatsApp Cloud API, and Google OAuth production origins (`https://your-domain.in`).
-3. **Build & Run:**
-   ```bash
-   npm run build
-   NODE_ENV=production npm --prefix backend start
-   ```
-   When built (`frontend/dist` present) with `NODE_ENV=production`, the Express server serves the compiled frontend SPA directly behind HTTPS/TLS (Nginx, Caddy, Render, Railway, or Fly.io), or you may deploy `frontend/dist` to Vercel/Cloudflare Pages with `VITE_API_BASE_URL` pointing to your API origin and `CORS_ORIGIN` updated accordingly.
+1. **PostgreSQL & Pooler Configuration:**
+   - Production uses `backend/prisma/schema.postgresql.prisma` (`npm run build:vercel` runs `db:generate:pg` + backend + frontend builds).
+   - Configure `DATABASE_URL` with Supabase Transaction Pooler (`port 6543`, `?pgbouncer=true&connection_limit=5&pool_timeout=20&sslmode=require`).
+2. **Required Vercel Environment Variables:**
+   - `NODE_ENV=production`, `COOKIE_SECURE=true`, `ALLOW_LOCAL_DEV_OTP_CONSOLE=false`
+   - `APP_URL`, `BACKEND_URL`, `CORS_ORIGIN` pointing to your live HTTPS origin (e.g. `https://retroairpods.vercel.app`)
+   - Strong random `JWT_CUSTOMER_SECRET`, `JWT_ADMIN_SECRET`, `OTP_HMAC_SECRET`, and `ADMIN_INITIAL_PASSWORD`
+   - `GOOGLE_CLIENT_ID`, `CLOUDINARY_*`, `CASHFREE_*` / `RAZORPAY_*`, and optional `SMTP_*`, `WHATSAPP_*`, `SHIPROCKET_*`
+3. **Vercel Region & Caching (`vercel.json`):**
+   - Serverless functions run in Mumbai (`bom1`) with Fluid Compute enabled alongside static CDN caching for `/assets/*` and public catalog/store APIs.
 4. **Shiprocket Integration:**
    - Extend `ShiprocketProvider` in `backend/src/integrations/shipping/shipping.provider.ts` using `SHIPROCKET_EMAIL` and `SHIPROCKET_PASSWORD` when ready to automate courier AWB generation.

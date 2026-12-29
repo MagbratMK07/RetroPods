@@ -42,6 +42,17 @@ export function buildWhatsAppLink(whatsappNumber: string, message: string): stri
   return `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
 }
 
+export function optimizeImageUrl(url: string, width = 800): string {
+  if (!url) return url;
+  if (url.startsWith('https://res.cloudinary.com/') && url.includes('/image/upload/')) {
+    const [, suffix] = url.split('/image/upload/');
+    if (suffix && !suffix.startsWith('f_auto') && !suffix.startsWith('w_')) {
+      return url.replace('/image/upload/', `/image/upload/f_auto,q_auto:good,w_${width},c_limit/`);
+    }
+  }
+  return url;
+}
+
 export function formatDate(iso: string | Date): string {
   return new Date(iso).toLocaleDateString('en-IN', {
     day: '2-digit',

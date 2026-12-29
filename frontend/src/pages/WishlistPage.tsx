@@ -22,7 +22,8 @@ export function WishlistPage() {
       setLoading(true);
       try {
         const res = await apiRequest<Product[]>(
-          `/products/batch?ids=${encodeURIComponent(wishlistProductIds.join(','))}`
+          `/products/batch?ids=${encodeURIComponent(wishlistProductIds.join(','))}`,
+          { omitCredentials: true }
         );
         if (active) setProducts(res || []);
       } finally {

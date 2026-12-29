@@ -1,33 +1,68 @@
-import { useEffect } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import { BrowserRouter, Link, Route, Routes, useLocation } from 'react-router-dom';
 import { Footer } from './components/Footer';
 import { Navbar } from './components/Navbar';
 import { WhatsAppButton } from './components/WhatsAppButton';
 import { StoreProvider } from './context/StoreContext';
-import { AboutPage } from './pages/AboutPage';
-import { AccountPage } from './pages/AccountPage';
-import { AdminDashboardPage } from './pages/admin/AdminDashboardPage';
-import { AdminLoginPage } from './pages/admin/AdminLoginPage';
-import { CartPage } from './pages/CartPage';
-import { CheckoutPage } from './pages/CheckoutPage';
-import { CheckoutStatusPage } from './pages/CheckoutStatusPage';
-import { ContactPage } from './pages/ContactPage';
-import { FaqPage } from './pages/FaqPage';
 import { HomePage } from './pages/HomePage';
-import { LoginPage } from './pages/LoginPage';
-import { OrdersPage } from './pages/OrdersPage';
-import {
-  CancellationPolicyPage,
-  NoReturnPolicyPage,
-  PrivacyPolicyPage,
-  ShippingPolicyPage,
-  TermsPage,
-} from './pages/PolicyPages';
-import { ProductDetailPage } from './pages/ProductDetailPage';
-import { ReceiptPage } from './pages/ReceiptPage';
-import { ShopPage } from './pages/ShopPage';
-import { TrackOrderPage } from './pages/TrackOrderPage';
-import { WishlistPage } from './pages/WishlistPage';
+
+const ShopPage = lazy(() => import('./pages/ShopPage').then((m) => ({ default: m.ShopPage })));
+const ProductDetailPage = lazy(() =>
+  import('./pages/ProductDetailPage').then((m) => ({ default: m.ProductDetailPage }))
+);
+const WishlistPage = lazy(() =>
+  import('./pages/WishlistPage').then((m) => ({ default: m.WishlistPage }))
+);
+const CartPage = lazy(() => import('./pages/CartPage').then((m) => ({ default: m.CartPage })));
+const CheckoutPage = lazy(() =>
+  import('./pages/CheckoutPage').then((m) => ({ default: m.CheckoutPage }))
+);
+const CheckoutStatusPage = lazy(() =>
+  import('./pages/CheckoutStatusPage').then((m) => ({ default: m.CheckoutStatusPage }))
+);
+const LoginPage = lazy(() => import('./pages/LoginPage').then((m) => ({ default: m.LoginPage })));
+const AccountPage = lazy(() =>
+  import('./pages/AccountPage').then((m) => ({ default: m.AccountPage }))
+);
+const OrdersPage = lazy(() => import('./pages/OrdersPage').then((m) => ({ default: m.OrdersPage })));
+const TrackOrderPage = lazy(() =>
+  import('./pages/TrackOrderPage').then((m) => ({ default: m.TrackOrderPage }))
+);
+const ReceiptPage = lazy(() =>
+  import('./pages/ReceiptPage').then((m) => ({ default: m.ReceiptPage }))
+);
+const AboutPage = lazy(() => import('./pages/AboutPage').then((m) => ({ default: m.AboutPage })));
+const ContactPage = lazy(() =>
+  import('./pages/ContactPage').then((m) => ({ default: m.ContactPage }))
+);
+const FaqPage = lazy(() => import('./pages/FaqPage').then((m) => ({ default: m.FaqPage })));
+const ShippingPolicyPage = lazy(() =>
+  import('./pages/PolicyPages').then((m) => ({ default: m.ShippingPolicyPage }))
+);
+const CancellationPolicyPage = lazy(() =>
+  import('./pages/PolicyPages').then((m) => ({ default: m.CancellationPolicyPage }))
+);
+const NoReturnPolicyPage = lazy(() =>
+  import('./pages/PolicyPages').then((m) => ({ default: m.NoReturnPolicyPage }))
+);
+const PrivacyPolicyPage = lazy(() =>
+  import('./pages/PolicyPages').then((m) => ({ default: m.PrivacyPolicyPage }))
+);
+const TermsPage = lazy(() => import('./pages/PolicyPages').then((m) => ({ default: m.TermsPage })));
+const AdminLoginPage = lazy(() =>
+  import('./pages/admin/AdminLoginPage').then((m) => ({ default: m.AdminLoginPage }))
+);
+const AdminDashboardPage = lazy(() =>
+  import('./pages/admin/AdminDashboardPage').then((m) => ({ default: m.AdminDashboardPage }))
+);
+
+function RouteLoadingFallback() {
+  return (
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14">
+      <div className="h-64 rounded-3xl bg-neutral-100 animate-pulse" />
+    </div>
+  );
+}
 
 function ScrollToTop() {
   const { pathname } = useLocation();
@@ -69,46 +104,50 @@ export function App() {
     <BrowserRouter>
       <StoreProvider>
         <ScrollToTop />
-        <Routes>
-          {/* Isolated Admin Routes */}
-          <Route path="/admin/login" element={<AdminLoginPage />} />
-          <Route path="/admin" element={<AdminDashboardPage />} />
-          <Route path="/admin/receipt/:orderNumber" element={<ReceiptPage adminMode />} />
+        <Suspense fallback={<RouteLoadingFallback />}>
+          <Routes>
+            {/* Isolated Admin Routes */}
+            <Route path="/admin/login" element={<AdminLoginPage />} />
+            <Route path="/admin" element={<AdminDashboardPage />} />
+            <Route path="/admin/receipt/:orderNumber" element={<ReceiptPage adminMode />} />
 
-          {/* Customer Storefront Routes */}
-          <Route
-            path="*"
-            element={
-              <StorefrontLayout>
-                <Routes>
-                  <Route path="/" element={<HomePage />} />
-                  <Route path="/shop" element={<ShopPage />} />
-                  <Route path="/product/:slug" element={<ProductDetailPage />} />
-                  <Route path="/wishlist" element={<WishlistPage />} />
-                  <Route path="/cart" element={<CartPage />} />
-                  <Route path="/checkout" element={<CheckoutPage />} />
-                  <Route path="/checkout/status" element={<CheckoutStatusPage />} />
-                  <Route path="/login" element={<LoginPage />} />
-                  <Route path="/register" element={<LoginPage />} />
-                  <Route path="/account" element={<AccountPage />} />
-                  <Route path="/orders" element={<OrdersPage />} />
-                  <Route path="/track" element={<TrackOrderPage />} />
-                  <Route path="/track/:orderNumber" element={<TrackOrderPage />} />
-                  <Route path="/receipt/:orderNumber" element={<ReceiptPage />} />
-                  <Route path="/about" element={<AboutPage />} />
-                  <Route path="/contact" element={<ContactPage />} />
-                  <Route path="/faq" element={<FaqPage />} />
-                  <Route path="/shipping-policy" element={<ShippingPolicyPage />} />
-                  <Route path="/cancellation-policy" element={<CancellationPolicyPage />} />
-                  <Route path="/no-return-policy" element={<NoReturnPolicyPage />} />
-                  <Route path="/privacy-policy" element={<PrivacyPolicyPage />} />
-                  <Route path="/terms" element={<TermsPage />} />
-                  <Route path="*" element={<NotFoundPage />} />
-                </Routes>
-              </StorefrontLayout>
-            }
-          />
-        </Routes>
+            {/* Customer Storefront Routes */}
+            <Route
+              path="*"
+              element={
+                <StorefrontLayout>
+                  <Suspense fallback={<RouteLoadingFallback />}>
+                    <Routes>
+                      <Route path="/" element={<HomePage />} />
+                      <Route path="/shop" element={<ShopPage />} />
+                      <Route path="/product/:slug" element={<ProductDetailPage />} />
+                      <Route path="/wishlist" element={<WishlistPage />} />
+                      <Route path="/cart" element={<CartPage />} />
+                      <Route path="/checkout" element={<CheckoutPage />} />
+                      <Route path="/checkout/status" element={<CheckoutStatusPage />} />
+                      <Route path="/login" element={<LoginPage />} />
+                      <Route path="/register" element={<LoginPage />} />
+                      <Route path="/account" element={<AccountPage />} />
+                      <Route path="/orders" element={<OrdersPage />} />
+                      <Route path="/track" element={<TrackOrderPage />} />
+                      <Route path="/track/:orderNumber" element={<TrackOrderPage />} />
+                      <Route path="/receipt/:orderNumber" element={<ReceiptPage />} />
+                      <Route path="/about" element={<AboutPage />} />
+                      <Route path="/contact" element={<ContactPage />} />
+                      <Route path="/faq" element={<FaqPage />} />
+                      <Route path="/shipping-policy" element={<ShippingPolicyPage />} />
+                      <Route path="/cancellation-policy" element={<CancellationPolicyPage />} />
+                      <Route path="/no-return-policy" element={<NoReturnPolicyPage />} />
+                      <Route path="/privacy-policy" element={<PrivacyPolicyPage />} />
+                      <Route path="/terms" element={<TermsPage />} />
+                      <Route path="*" element={<NotFoundPage />} />
+                    </Routes>
+                  </Suspense>
+                </StorefrontLayout>
+              }
+            />
+          </Routes>
+        </Suspense>
       </StoreProvider>
     </BrowserRouter>
   );

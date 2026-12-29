@@ -30,24 +30,33 @@ export function ShopPage() {
     setSort(searchParams.get('sort') || 'newest');
   }, [searchParams]);
 
+  const [debouncedFilters, setDebouncedFilters] = useState({ search, minPrice, maxPrice });
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedFilters({ search, minPrice, maxPrice });
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [search, minPrice, maxPrice]);
+
   useEffect(() => {
     let active = true;
     async function fetchCatalog() {
       setLoading(true);
       try {
         const qs = new URLSearchParams();
-        if (search.trim()) qs.set('search', search.trim());
+        if (debouncedFilters.search.trim()) qs.set('search', debouncedFilters.search.trim());
         if (category && category !== 'all') qs.set('category', category);
         if (condition !== 'ALL') qs.set('condition', condition);
-        if (minPrice) qs.set('minPrice', minPrice);
-        if (maxPrice) qs.set('maxPrice', maxPrice);
+        if (debouncedFilters.minPrice) qs.set('minPrice', debouncedFilters.minPrice);
+        if (debouncedFilters.maxPrice) qs.set('maxPrice', debouncedFilters.maxPrice);
         if (inStockOnly) qs.set('inStockOnly', 'true');
         qs.set('sort', sort);
 
         const res = await apiRequest<{
           items: Product[];
           pagination: { total: number };
-        }>(`/products?${qs.toString()}`);
+        }>(`/products?${qs.toString()}`, { omitCredentials: true });
 
         if (!active) return;
         setProducts(res.items || []);
@@ -60,7 +69,7 @@ export function ShopPage() {
     return () => {
       active = false;
     };
-  }, [search, category, condition, minPrice, maxPrice, inStockOnly, sort]);
+  }, [debouncedFilters, category, condition, inStockOnly, sort]);
 
   const resetFilters = () => {
     setSearch('');

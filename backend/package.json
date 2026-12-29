@@ -30,7 +30,6 @@
     "jsonwebtoken": "^9.0.2",
     "multer": "^2.0.0",
     "nodemailer": "^6.9.16",
-    "retropods-platform": "file:..",
     "zod": "^3.24.1"
   },
   "devDependencies": {

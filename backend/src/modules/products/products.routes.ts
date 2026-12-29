@@ -86,6 +86,7 @@ productsRouter.get(
     const start = (page - 1) * limit;
     const paginated = serialized.slice(start, start + limit);
 
+    res.setHeader('Cache-Control', 'public, max-age=5, s-maxage=20, stale-while-revalidate=120');
     res.json({
       success: true,
       data: {
@@ -96,6 +97,38 @@ productsRouter.get(
           limit,
           totalPages: Math.max(1, Math.ceil(total / limit)),
         },
+      },
+    });
+  })
+);
+
+// Single-query homepage sections endpoint (featured, new arrivals, best sellers)
+productsRouter.get(
+  '/home',
+  asyncHandler(async (_req, res) => {
+    const products = await prisma.product.findMany({
+      where: { status: 'PUBLISHED' },
+      include: productIncludeConfig,
+      orderBy: [{ createdAt: 'desc' }],
+    });
+
+    const activeSerialized = products
+      .filter((p) => p.variants.some((v) => v.isActive))
+      .map(serializeProduct);
+
+    const featured = activeSerialized.filter((p) => p.isFeatured).slice(0, 4);
+    const newArrivals = activeSerialized.slice(0, 4);
+    const bestSellers = [...activeSerialized]
+      .sort((a, b) => b.salesCount * 10 + b.viewCount - (a.salesCount * 10 + a.viewCount))
+      .slice(0, 4);
+
+    res.setHeader('Cache-Control', 'public, max-age=5, s-maxage=20, stale-while-revalidate=120');
+    res.json({
+      success: true,
+      data: {
+        featured,
+        newArrivals,
+        bestSellers,
       },
     });
   })
@@ -125,6 +158,7 @@ productsRouter.get(
 
     const byId = new Map(products.map((p) => [p.id, serializeProduct(p)]));
     const ordered = ids.map((id) => byId.get(id)).filter(Boolean);
+    res.setHeader('Cache-Control', 'public, max-age=5, s-maxage=20, stale-while-revalidate=120');
     res.json({ success: true, data: ordered });
   })
 );
@@ -157,6 +191,7 @@ productsRouter.get(
       take: 4,
     });
 
+    res.setHeader('Cache-Control', 'public, max-age=5, s-maxage=20, stale-while-revalidate=120');
     res.json({
       success: true,
       data: {

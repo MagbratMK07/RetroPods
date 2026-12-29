@@ -62,7 +62,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   const refreshConfig = useCallback(async () => {
     try {
-      const data = await apiRequest<PublicStoreConfig>('/store/config');
+      const data = await apiRequest<PublicStoreConfig>('/store/config', { omitCredentials: true });
       setConfig(data);
     } finally {
       setConfigLoading(false);

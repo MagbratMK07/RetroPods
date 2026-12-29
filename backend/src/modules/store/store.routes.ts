@@ -45,6 +45,7 @@ storeRouter.get(
       shippingPolicySummary: '',
     };
 
+    res.setHeader('Cache-Control', 'public, max-age=5, s-maxage=20, stale-while-revalidate=120');
     res.json({
       success: true,
       data: {
