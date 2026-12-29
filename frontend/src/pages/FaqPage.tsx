@@ -9,7 +9,7 @@ const FAQS = [
   },
   {
     q: 'Where does RetroPods currently deliver?',
-    a: 'We dispatch from Delhi. Checkout is currently enabled for Delhi PIN codes (110xxx). Haryana is visible for preview, but interstate checkout remains disabled until GST registration and tax compliance review are completed.',
+    a: 'We dispatch from our New Delhi workshop across all 28 states and 8 union territories in India with a flat ₹99 shipping charge per order. Enter your 6-digit PIN code at checkout to auto-fill city and state.',
   },
   {
     q: 'What is included in Pre-Owned product listings?',

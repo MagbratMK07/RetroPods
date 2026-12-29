@@ -34,18 +34,15 @@ export function ShippingPolicyPage() {
         <ul className="list-disc pl-5 space-y-1.5">
           <li>
             <strong>Flat Shipping Fee:</strong> ₹{config?.store.shippingFeeInr ?? 99} per order in
-            INR.
+            INR nationwide.
           </li>
           <li>
-            <strong>Delhi (PIN 110xxx):</strong> Active checkout enabled.
+            <strong>Pan-India Coverage:</strong> Active checkout enabled across all 28 states and 8
+            union territories with valid 6-digit Indian PIN code validation.
           </li>
           <li>
-            <strong>Haryana (PIN 121xxx–136xxx):</strong> Visible for preview, but interstate
-            checkout remains disabled until GST registration &amp; professional tax review are
-            completed.
-          </li>
-          <li>
-            <strong>Other Indian States:</strong> Currently unavailable at checkout.
+            <strong>Dispatched From:</strong> Our New Delhi workshop with manual courier tracking ID
+            &amp; live delivery status updates.
           </li>
         </ul>
       </div>

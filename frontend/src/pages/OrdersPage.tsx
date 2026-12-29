@@ -1,17 +1,26 @@
-import { FileText, MessageCircle, Package, Truck, XCircle } from 'lucide-react';
+import { FileText, MessageCircle, RefreshCw, Truck, XCircle, Package } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { Link, Navigate } from 'react-router-dom';
+import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { useStore } from '../context/StoreContext';
 import { apiRequest } from '../lib/api';
-import { buildWhatsAppLink, formatDate, formatInr, formatStatusLabel } from '../lib/format';
+import {
+  buildWhatsAppLink,
+  formatDate,
+  formatInr,
+  formatStatusLabel,
+  getPaymentBadgeClasses,
+} from '../lib/format';
+import { launchGatewayCheckout, type GatewayPaymentPayload } from '../lib/paymentRunner';
 import type { Order } from '../types/api';
 
 const CANCELLABLE = new Set(['PENDING', 'CONFIRMED', 'PROCESSING']);
 
 export function OrdersPage() {
-  const { config, user, authLoading } = useStore();
+  const { config, user, authLoading, clearCart } = useStore();
+  const navigate = useNavigate();
   const [orders, setOrders] = useState<Order[]>([]);
   const [loading, setLoading] = useState(true);
+  const [retryingOrderNumber, setRetryingOrderNumber] = useState<string | null>(null);
   const [cancelTarget, setCancelTarget] = useState<string | null>(null);
   const [cancelReason, setCancelReason] = useState('');
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -36,6 +45,46 @@ export function OrdersPage() {
   if (!user) {
     return <Navigate to="/login" replace />;
   }
+
+  const handleRetryPayment = async (orderNumber: string) => {
+    setFeedback(null);
+    setRetryingOrderNumber(orderNumber);
+    try {
+      const retryData = await apiRequest<{
+        orderNumber: string;
+        payment: GatewayPaymentPayload;
+      }>('/payments/retry', {
+        method: 'POST',
+        body: JSON.stringify({ orderNumber }),
+      });
+
+      const verifyRes = await launchGatewayCheckout({
+        orderNumber: retryData.orderNumber,
+        payment: retryData.payment,
+      });
+
+      if (verifyRes.paid) {
+        await clearCart().catch(() => {});
+        navigate(
+          `/checkout/status?orderNumber=${encodeURIComponent(orderNumber)}&order_id=${encodeURIComponent(
+            retryData.payment.gatewayOrderId
+          )}`
+        );
+        return;
+      }
+
+      await loadOrders();
+      setFeedback(
+        verifyRes.failed
+          ? `Payment retry for ${orderNumber} did not complete. Status remains Failed.`
+          : `Payment retry for ${orderNumber} is processing.`
+      );
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'Unable to retry payment.');
+    } finally {
+      setRetryingOrderNumber(null);
+    }
+  };
 
   const handleRequestCancel = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -85,7 +134,15 @@ export function OrdersPage() {
         <div className="space-y-5">
           {orders.map((order) => {
             const hasPendingCancel = order.cancellationRequests.some((c) => c.status === 'PENDING');
-            const canCancel = CANCELLABLE.has(order.orderStatus) && !hasPendingCancel;
+            const isPaymentPaid = [
+              'ADVANCE_PAID',
+              'FULLY_PAID',
+              'COD_BALANCE_PENDING',
+              'REFUNDED',
+              'PARTIALLY_REFUNDED',
+            ].includes(order.paymentStatus);
+            const isPaymentFailed = order.paymentStatus === 'FAILED';
+            const canCancel = CANCELLABLE.has(order.orderStatus) && isPaymentPaid && !hasPendingCancel;
             const waUrl = buildWhatsAppLink(
               config?.store.whatsappNumber || '919999999999',
               `Hi RetroPods Support, I need assistance with Order ${order.orderNumber}.`
@@ -104,8 +161,10 @@ export function OrdersPage() {
                     <span className="px-3 py-1 rounded-full bg-brand-metallic text-brand-black">
                       {formatStatusLabel(order.orderStatus)}
                     </span>
-                    <span className="px-3 py-1 rounded-full bg-blue-50 text-brand-blue">
-                      {formatStatusLabel(order.paymentStatus)}
+                    <span className={`px-3 py-1 rounded-full ${getPaymentBadgeClasses(order.paymentStatus)}`}>
+                      {order.paymentStatus === 'PENDING'
+                        ? 'Payment processing'
+                        : formatStatusLabel(order.paymentStatus)}
                     </span>
                   </div>
                 </div>
@@ -148,18 +207,35 @@ export function OrdersPage() {
                 )}
 
                 <div className="flex flex-wrap items-center gap-3 pt-1">
+                  {isPaymentFailed && (
+                    <button
+                      type="button"
+                      disabled={retryingOrderNumber === order.orderNumber}
+                      onClick={() => void handleRetryPayment(order.orderNumber)}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-brand-blue hover:bg-brand-blue-dark text-white text-xs font-semibold disabled:opacity-50"
+                    >
+                      <RefreshCw
+                        className={`w-3.5 h-3.5 ${
+                          retryingOrderNumber === order.orderNumber ? 'animate-spin' : ''
+                        }`}
+                      />
+                      {retryingOrderNumber === order.orderNumber ? 'Opening...' : 'Retry payment'}
+                    </button>
+                  )}
                   <Link
                     to={`/track/${encodeURIComponent(order.orderNumber)}`}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-brand-blue text-white text-xs font-semibold"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-brand-metallic text-brand-black text-xs font-semibold"
                   >
                     <Truck className="w-3.5 h-3.5" /> Track Order
                   </Link>
-                  <Link
-                    to={`/receipt/${encodeURIComponent(order.orderNumber)}`}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-white border border-neutral-300 text-xs font-semibold"
-                  >
-                    <FileText className="w-3.5 h-3.5" /> View Receipt
-                  </Link>
+                  {isPaymentPaid && (
+                    <Link
+                      to={`/receipt/${encodeURIComponent(order.orderNumber)}`}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-white border border-neutral-300 text-xs font-semibold"
+                    >
+                      <FileText className="w-3.5 h-3.5" /> View Receipt
+                    </Link>
+                  )}
                   {canCancel && (
                     <button
                       type="button"

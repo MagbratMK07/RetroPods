@@ -28,7 +28,7 @@ export function ContactPage() {
         </p>
         <h1 className="text-3xl sm:text-4xl font-bold text-brand-black">Contact RetroPods</h1>
         <p className="text-sm text-neutral-600">
-          For fast, direct human assistance on iPod condition reports, Delhi delivery slots, or
+          For fast, direct human assistance on iPod condition reports, pan-India delivery queries, or
           pre-shipment order requests, connect with us exclusively via WhatsApp.
         </p>
       </div>

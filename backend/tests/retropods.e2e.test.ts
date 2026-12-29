@@ -82,9 +82,18 @@ const mockCashfreeFetch: typeof fetch = async (input, init) => {
         { status: 200 }
       );
     }
-    if (rec?.status === 'FAILED') {
+    if (rec?.status === 'PENDING') {
       return new Response(
-        JSON.stringify([{ cf_payment_id: rec.paymentId, payment_status: 'FAILED' }]),
+        JSON.stringify([{ cf_payment_id: rec.paymentId, payment_status: 'PENDING' }]),
+        { status: 200 }
+      );
+    }
+    if (
+      rec?.status &&
+      ['FAILED', 'NOT_ATTEMPTED', 'USER_DROPPED', 'CANCELLED', 'VOID'].includes(rec.status)
+    ) {
+      return new Response(
+        JSON.stringify([{ cf_payment_id: rec.paymentId, payment_status: rec.status }]),
         { status: 200 }
       );
     }
@@ -209,9 +218,11 @@ describe('RetroPods Full E-Commerce Integration Suite', () => {
     expect(prodRes.status).toBe(200);
     expect(prodRes.body.data.items).toEqual([]);
     expect(configRes.body.data.categories).toHaveLength(4);
+    expect(configRes.body.data.delivery.panIndiaEnabled).toBe(true);
+    expect(configRes.body.data.delivery.statesAndUts).toHaveLength(36);
     expect(configRes.body.data.delivery.delhiCheckoutEnabled).toBe(true);
     expect(configRes.body.data.delivery.haryanaVisible).toBe(true);
-    expect(configRes.body.data.delivery.haryanaCheckoutEnabled).toBe(false);
+    expect(configRes.body.data.delivery.haryanaCheckoutEnabled).toBe(true);
     expect(configRes.body.data.delivery.gstConfigured).toBe(false);
 
     classicCategoryId = configRes.body.data.categories.find(
@@ -406,35 +417,64 @@ describe('RetroPods Full E-Commerce Integration Suite', () => {
     expect(addTooMany.body.code).toBe('INSUFFICIENT_STOCK');
   });
 
-  it('enforces Delhi/Haryana/other-state delivery restrictions and exact COD/Full Online pricing', async () => {
-    // Haryana disabled until GST setup
-    const haryanaCheck = await request(app)
-      .post('/api/store/check-delivery')
-      .send({ state: 'Haryana', pinCode: '122001' });
-    expect(haryanaCheck.body.data.eligible).toBe(false);
-    expect(haryanaCheck.body.data.reasonCode).toBe('HARYANA_GST_PENDING');
+  it('supports pan-India 28 states & 8 UTs with PIN lookup and exact COD/Full Online pricing', async () => {
+    const panIndiaPins = [
+      { pin: '400001', city: 'Mumbai', state: 'Maharashtra' },
+      { pin: '560001', city: 'Bengaluru', state: 'Karnataka' },
+      { pin: '700001', city: 'Kolkata', state: 'West Bengal' },
+      { pin: '781001', city: 'Guwahati', state: 'Assam' },
+      { pin: '122001', city: 'Gurugram', state: 'Haryana' },
+      { pin: '110001', city: 'New Delhi', state: 'Delhi' },
+    ];
 
-    // Other states blocked
-    const mhCheck = await request(app)
-      .post('/api/store/check-delivery')
-      .send({ state: 'Maharashtra', pinCode: '400001' });
-    expect(mhCheck.body.data.eligible).toBe(false);
-    expect(mhCheck.body.data.reasonCode).toBe('STATE_BLOCKED');
+    for (const entry of panIndiaPins) {
+      const lookupRes = await request(app).get(`/api/store/pincode/${entry.pin}`);
+      expect(lookupRes.status).toBe(200);
+      expect(lookupRes.body.data.city).toBe(entry.city);
+      expect(lookupRes.body.data.state).toBe(entry.state);
 
-    // State/PIN mismatch blocked
-    const mismatch = await request(app)
-      .post('/api/store/check-delivery')
-      .send({ state: 'Delhi', pinCode: '122001' });
-    expect(mismatch.body.data.eligible).toBe(false);
-    expect(mismatch.body.data.reasonCode).toBe('PIN_STATE_MISMATCH');
+      const checkRes = await request(app)
+        .post('/api/store/check-delivery')
+        .send({ state: entry.state, pinCode: entry.pin });
+      expect(checkRes.status).toBe(200);
+      expect(checkRes.body.data.eligible).toBe(true);
+      expect(checkRes.body.data.shippingFeeInr).toBe(99);
+    }
 
-    // Exact pricing math verification: ₹5,000 product + ₹99 shipping
+    // Customer can save pan-India addresses
+    for (const entry of panIndiaPins.slice(0, 4)) {
+      const saveAddr = await customerAgent.post('/api/auth/addresses').send({
+        fullName: 'Pan India Buyer',
+        phone: '9876543210',
+        line1: `221 MG Road, ${entry.city}`,
+        city: entry.city,
+        state: entry.state,
+        pinCode: entry.pin,
+        isDefault: false,
+      });
+      expect(saveAddr.status).toBe(201);
+      expect(saveAddr.body.data.state).toBe(entry.state);
+    }
+
+    // Invalid PIN rejected
+    const badPinLookup = await request(app).get('/api/store/pincode/000001');
+    expect(badPinLookup.status).toBe(400);
+
+    // Invalid state rejected
+    const badStateCheck = await request(app)
+      .post('/api/store/check-delivery')
+      .send({ state: 'Atlantis', pinCode: '400001' });
+    expect(badStateCheck.body.data.eligible).toBe(false);
+    expect(badStateCheck.body.data.reasonCode).toBe('STATE_BLOCKED');
+
+    // Exact pricing math verification across pan-India addresses: ₹5,000 product + ₹99 shipping
     const fullOnlinePreview = await customerAgent.post('/api/checkout/preview').send({
       items: [{ variantId: preOwnedVariantId, quantity: 1 }],
       paymentMethod: 'FULL_ONLINE',
-      shippingState: 'Delhi',
-      shippingPinCode: '110001',
+      shippingState: 'Maharashtra',
+      shippingPinCode: '400001',
     });
+    expect(fullOnlinePreview.body.data.coverage.eligible).toBe(true);
     expect(fullOnlinePreview.body.data.pricing).toEqual({
       subtotalInr: 5000,
       onlineDiscountInr: 200,
@@ -448,9 +488,10 @@ describe('RetroPods Full E-Commerce Integration Suite', () => {
     const codPreview = await customerAgent.post('/api/checkout/preview').send({
       items: [{ variantId: preOwnedVariantId, quantity: 1 }],
       paymentMethod: 'COD',
-      shippingState: 'Delhi',
-      shippingPinCode: '110001',
+      shippingState: 'Assam',
+      shippingPinCode: '781001',
     });
+    expect(codPreview.body.data.coverage.eligible).toBe(true);
     expect(codPreview.body.data.pricing).toEqual({
       subtotalInr: 5000,
       onlineDiscountInr: 0,
@@ -744,15 +785,225 @@ describe('RetroPods Full E-Commerce Integration Suite', () => {
       false
     );
 
-    // Cannot enable Haryana checkout without valid GSTIN & professional review flag
+    // Cannot enable GST tax invoices without valid GSTIN & legal business name
     const settingsRes = await adminAgent.get('/api/admin/settings');
     const curSettings = settingsRes.body.data.settings;
     const badGstSave = await adminAgent.patch('/api/admin/settings').send({
       ...curSettings,
-      haryanaCheckoutEnabled: true,
-      gstConfigured: false,
+      gstConfigured: true,
+      gstin: '',
     });
     expect(badGstSave.status).toBe(400);
+  });
+
+  it('returns ranked search suggestions with typo tolerance and no unrelated results', async () => {
+    const names = [
+      'Retro Headphone Studio',
+      'Wired Headphone Pro',
+      'Mini Clip Player',
+      'Classic Silver Edition',
+      'Nano Gold Edition',
+      'Shuffle Mint Edition',
+      'Touch Space Gray',
+      'Headphone Case',
+      'Headphone Stand',
+      'Headphone Cable',
+      'Headphone Adapter',
+    ];
+
+    for (let i = 0; i < names.length; i += 1) {
+      const name = names[i]!;
+      const createProd = await adminAgent.post('/api/admin/products').send({
+        name,
+        categoryId: classicCategoryId,
+        generation: '7th Gen',
+        condition: 'NEW',
+        description: `${name} description`,
+        status: 'PUBLISHED',
+        variants: [
+          {
+            sku: `SEARCH-SKU-${i + 1}`,
+            condition: 'NEW',
+            storageCapacity: 'Standard',
+            color: 'Black',
+            priceInr: 1500 + i * 100,
+            stock: 3,
+            isDefault: true,
+          },
+        ],
+      });
+      expect(createProd.status).toBe(201);
+    }
+
+    // Typo tolerance: "headfone" suggests Headphone items
+    const typoRes = await request(app).get('/api/products/suggestions?q=headfone');
+    expect(typoRes.status).toBe(200);
+    expect(typoRes.body.data.suggestions.length).toBeGreaterThan(0);
+    expect(typoRes.body.data.suggestions.length).toBeLessThanOrEqual(8);
+    expect(
+      typoRes.body.data.suggestions.every((item: { name: string }) => /headphone/i.test(item.name))
+    ).toBe(true);
+
+    // Exact/prefix matches appear before typo matches
+    const matchRes = await request(app).get('/api/products/suggestions?q=headphone');
+    expect(matchRes.status).toBe(200);
+    expect(matchRes.body.data.suggestions.length).toBeLessThanOrEqual(8);
+    expect(matchRes.body.data.suggestions[0].matchType).toBe('exact');
+    expect(matchRes.body.data.suggestions[0].priceInr).toBeGreaterThan(0);
+
+    // Also test exact match ranked ahead of similar match when mixed query matches one directly and another via typo
+    const mixedRes = await request(app).get('/api/products/suggestions?q=classic');
+    expect(mixedRes.status).toBe(200);
+    expect(mixedRes.body.data.suggestions[0].matchType).toBe('exact');
+
+    // Unrelated search returns empty array (never shows unrelated products)
+    const noMatchRes = await request(app).get('/api/products/suggestions?q=xyznonexistent');
+    expect(noMatchRes.status).toBe(200);
+    expect(noMatchRes.body.data.suggestions).toEqual([]);
+  });
+
+  it('handles Cashfree exit states (Failed/Pending), prevents confirming failed orders, recovers on late success webhook, supports retry, and reconciles >15m orders', async () => {
+    // 1. Add item to customer cart & initiate checkout across pan-India (Mumbai 400001)
+    const addCartRes = await customerAgent
+      .post('/api/cart/items')
+      .send({ variantId: preOwnedVariantId, quantity: 1 });
+    expect(addCartRes.status).toBe(201);
+    const cartBefore = await customerAgent.get('/api/cart');
+    expect(cartBefore.body.data.items.length).toBeGreaterThanOrEqual(1);
+
+    const abandonInit = await customerAgent.post('/api/checkout/initiate').send({
+      idempotencyKey: `idem_abandon_${Date.now()}`,
+      source: 'CART',
+      items: [{ variantId: preOwnedVariantId, quantity: 1 }],
+      paymentMethod: 'FULL_ONLINE',
+      customerName: 'Aarav Sharma',
+      customerEmail: 'aarav@example.com',
+      customerPhone: '9811122233',
+      shippingLine1: '501 Marine Drive',
+      shippingCity: 'Mumbai',
+      shippingState: 'Maharashtra',
+      shippingPinCode: '400001',
+      acceptedNoReturnPolicy: true,
+    });
+    expect(abandonInit.status).toBe(201);
+    const abandonOrderNum = abandonInit.body.data.orderNumber;
+    const abandonGwId = abandonInit.body.data.payment.gatewayOrderId;
+
+    // 2. Simulate PENDING bank processing attempt -> Pending, NOT Failed
+    gatewayOrders.get(abandonGwId)!.status = 'PENDING';
+    const pendingVerify = await request(app)
+      .post('/api/payments/verify')
+      .send({ gatewayOrderId: abandonGwId });
+    expect(pendingVerify.status).toBe(202);
+    expect(pendingVerify.body.data.pending).toBe(true);
+    expect(pendingVerify.body.data.paid).toBe(false);
+
+    // 3. Simulate Back/Popup exit with empty attempts (or USER_DROPPED/NOT_ATTEMPTED/CANCELLED) -> Failed
+    gatewayOrders.get(abandonGwId)!.status = 'ACTIVE';
+    const exitCheck = await request(app)
+      .post('/api/payments/check-exit')
+      .send({ gatewayOrderId: abandonGwId });
+    expect(exitCheck.status).toBe(200);
+    expect(exitCheck.body.data.failed).toBe(true);
+    expect(exitCheck.body.data.paymentStatus).toBe('FAILED');
+
+    // Admin panel & API see FAILED (never Pending), and block confirming/shipping Failed order
+    const adminOrders = await adminAgent.get('/api/admin/orders?paymentStatus=FAILED');
+    expect(adminOrders.status).toBe(200);
+    expect(adminOrders.body.data.some((o: { orderNumber: string }) => o.orderNumber === abandonOrderNum)).toBe(
+      true
+    );
+    const blockConfirm = await adminAgent
+      .patch(`/api/admin/orders/${abandonOrderNum}/status`)
+      .send({ orderStatus: 'CONFIRMED' });
+    expect(blockConfirm.status).toBe(400);
+
+    // Cart was preserved after Failed payment
+    const cartAfterFail = await customerAgent.get('/api/cart');
+    expect(cartAfterFail.body.data.items.length).toBeGreaterThanOrEqual(1);
+
+    // 4. Retry payment creates a new session and supports late webhook upgrading Failed -> Paid
+    const retryRes = await customerAgent.post('/api/payments/retry').send({ orderNumber: abandonOrderNum });
+    expect(retryRes.status).toBe(200);
+    const retryGwId = retryRes.body.data.payment.gatewayOrderId;
+    expect(retryGwId).not.toBe(abandonGwId);
+
+    // Mark retry attempt USER_DROPPED -> Failed again
+    gatewayOrders.get(retryGwId)!.status = 'USER_DROPPED';
+    const droppedVerify = await request(app)
+      .post('/api/payments/verify')
+      .send({ gatewayOrderId: retryGwId });
+    expect(droppedVerify.status).toBe(200);
+    expect(droppedVerify.body.data.failed).toBe(true);
+
+    // Late success webhook arrives AFTER order was marked FAILED -> upgrades FAILED -> FULLY_PAID + CONFIRMED + reduces stock
+    const retryOrderDb = await prisma.order.findUnique({ where: { orderNumber: abandonOrderNum } });
+    const latePayload = JSON.stringify({
+      type: 'PAYMENT_SUCCESS_WEBHOOK',
+      data: {
+        order: { order_id: retryGwId, order_amount: retryOrderDb!.onlinePayableInr },
+        payment: {
+          cf_payment_id: 'cf_late_999',
+          payment_status: 'SUCCESS',
+          payment_amount: retryOrderDb!.onlinePayableInr,
+        },
+      },
+    });
+    const ts = String(Math.floor(Date.now() / 1000));
+    const lateSig = crypto
+      .createHmac('sha256', process.env.CASHFREE_SECRET_KEY!)
+      .update(`${ts}${latePayload}`)
+      .digest('base64');
+
+    const lateHookRes = await request(app)
+      .post('/api/payments/webhook/cashfree')
+      .set('Content-Type', 'application/json')
+      .set('x-webhook-timestamp', ts)
+      .set('x-webhook-signature', lateSig)
+      .send(latePayload);
+    expect(lateHookRes.status).toBe(200);
+
+    const upgradedOrder = await prisma.order.findUnique({ where: { orderNumber: abandonOrderNum } });
+    expect(upgradedOrder?.paymentStatus).toBe('FULLY_PAID');
+    expect(upgradedOrder?.orderStatus).toBe('CONFIRMED');
+    expect(upgradedOrder?.stockDeducted).toBe(true);
+
+    // Restore stock via admin cancellation so product counts stay deterministic
+    await adminAgent
+      .patch(`/api/admin/orders/${abandonOrderNum}/status`)
+      .send({ orderStatus: 'CANCELLED' });
+
+    // 5. 15-minute reconciliation job marks stale Pending order as FAILED
+    const staleInit = await customerAgent.post('/api/checkout/initiate').send({
+      idempotencyKey: `idem_stale_${Date.now()}`,
+      source: 'BUY_NOW',
+      items: [{ variantId: preOwnedVariantId, quantity: 1 }],
+      paymentMethod: 'COD',
+      customerName: 'Aarav Sharma',
+      customerEmail: 'aarav@example.com',
+      customerPhone: '9811122233',
+      shippingLine1: '501 Marine Drive',
+      shippingCity: 'Mumbai',
+      shippingState: 'Maharashtra',
+      shippingPinCode: '400001',
+      acceptedNoReturnPolicy: true,
+    });
+    expect(staleInit.status).toBe(201);
+    const staleOrderNum = staleInit.body.data.orderNumber;
+    const staleGwId = staleInit.body.data.payment.gatewayOrderId;
+    gatewayOrders.get(staleGwId)!.status = 'NOT_ATTEMPTED';
+
+    await prisma.order.update({
+      where: { orderNumber: staleOrderNum },
+      data: { createdAt: new Date(Date.now() - 20 * 60 * 1000) },
+    });
+
+    const reconcileRes = await adminAgent.post('/api/admin/orders/reconcile-pending');
+    expect(reconcileRes.status).toBe(200);
+    expect(reconcileRes.body.data.markedFailed).toBeGreaterThanOrEqual(1);
+
+    const reconciledOrder = await prisma.order.findUnique({ where: { orderNumber: staleOrderNum } });
+    expect(reconciledOrder?.paymentStatus).toBe('FAILED');
   });
 
   it('rotates admin sessions when admin password changes', async () => {

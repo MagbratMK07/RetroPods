@@ -78,6 +78,7 @@ const envSchema = z.object({
 
   SHIPROCKET_EMAIL: z.string().optional().default(''),
   SHIPROCKET_PASSWORD: z.string().optional().default(''),
+  CRON_SECRET: z.string().optional().default(''),
 });
 
 const parsed = envSchema.safeParse(process.env);

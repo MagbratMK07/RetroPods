@@ -36,6 +36,7 @@ export interface VerifyCallbackInput {
 export interface GatewayVerificationResult {
   verified: boolean;
   paid: boolean;
+  pending?: boolean;
   failed: boolean;
   gatewayOrderId: string;
   gatewayPaymentId?: string;

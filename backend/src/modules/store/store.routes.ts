@@ -3,7 +3,8 @@ import { z } from 'zod';
 import { env, getIntegrationsStatus } from '../../config/env.js';
 import { prisma } from '../../db/prisma.js';
 import { validateBody } from '../../middleware/security.js';
-import { asyncHandler } from '../../utils/errors.js';
+import { asyncHandler, BadRequestError } from '../../utils/errors.js';
+import { INDIA_STATES_AND_UTS, lookupIndianPinCode } from '../../utils/indiaGeography.js';
 import { validateDeliveryCoverage } from '../../utils/pricing.js';
 
 export const storeRouter = Router();
@@ -67,13 +68,13 @@ storeRouter.get(
         },
         delivery: {
           currency: 'INR',
-          delhiCheckoutEnabled: s.delhiCheckoutEnabled,
-          haryanaVisible: s.haryanaVisible,
-          haryanaCheckoutEnabled:
-            s.haryanaCheckoutEnabled && s.gstConfigured && Boolean(s.gstin),
+          panIndiaEnabled: true,
+          statesAndUts: INDIA_STATES_AND_UTS,
+          delhiCheckoutEnabled: true,
+          haryanaVisible: true,
+          haryanaCheckoutEnabled: true,
           gstConfigured: s.gstConfigured,
-          interstateBlockedMessage:
-            'Haryana delivery is visible for preview, but checkout is disabled until interstate GST configuration is completed.',
+          interstateBlockedMessage: '',
         },
         categories,
         integrations: {
@@ -85,6 +86,22 @@ storeRouter.get(
           whatsappCloudConfigured: integrations.whatsappCloud.configured,
         },
       },
+    });
+  })
+);
+
+storeRouter.get(
+  '/pincode/:pin',
+  asyncHandler(async (req, res) => {
+    const rawPin = String(req.params.pin || '').trim();
+    const result = await lookupIndianPinCode(rawPin);
+    if (!result) {
+      throw new BadRequestError('Please enter a valid 6-digit Indian PIN code.', 'INVALID_PIN');
+    }
+    res.setHeader('Cache-Control', 'public, max-age=3600, s-maxage=86400');
+    res.json({
+      success: true,
+      data: result,
     });
   })
 );

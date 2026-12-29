@@ -24,7 +24,7 @@ export function Footer() {
             </p>
             <div className="flex flex-wrap gap-2 pt-1 text-xs">
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/5 border border-white/10 text-neutral-200">
-                <Truck className="w-3.5 h-3.5 text-brand-blue" /> Delhi Dispatch • ₹99
+                <Truck className="w-3.5 h-3.5 text-brand-blue" /> Pan-India Shipping • ₹99
               </span>
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/5 border border-white/10 text-neutral-200">
                 <ShieldCheck className="w-3.5 h-3.5 text-brand-orange" /> Verified QC

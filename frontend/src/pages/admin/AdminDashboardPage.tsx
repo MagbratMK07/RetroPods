@@ -20,7 +20,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { RetroPodsLogo } from '../../components/RetroPodsLogo';
 import { ApiError, apiRequest } from '../../lib/api';
-import { formatDate, formatInr, formatStatusLabel } from '../../lib/format';
+import { formatDate, formatInr, formatStatusLabel, getPaymentBadgeClasses } from '../../lib/format';
 import type { Category, Order, Product } from '../../types/api';
 import { AdminProductModal } from './AdminProductModal';
 
@@ -134,6 +134,7 @@ export function AdminDashboardPage() {
   const [newCatName, setNewCatName] = useState('');
   const [newCatDesc, setNewCatDesc] = useState('');
   const [orderFilterStatus, setOrderFilterStatus] = useState('ALL');
+  const [orderFilterPaymentStatus, setOrderFilterPaymentStatus] = useState('ALL');
   const [orderSearch, setOrderSearch] = useState('');
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
   const [courierForm, setCourierForm] = useState({
@@ -147,15 +148,24 @@ export function AdminDashboardPage() {
   const [pwForm, setPwForm] = useState({ currentPassword: '', newPassword: '' });
   const [pwStatus, setPwStatus] = useState<string | null>(null);
 
-  const filterRef = useRef({ orderFilterStatus, orderSearch });
-  filterRef.current = { orderFilterStatus, orderSearch };
+  const filterRef = useRef({ orderFilterStatus, orderFilterPaymentStatus, orderSearch });
+  filterRef.current = { orderFilterStatus, orderFilterPaymentStatus, orderSearch };
 
-  const loadOrders = useCallback(async (status = filterRef.current.orderFilterStatus, search = filterRef.current.orderSearch) => {
-    const ords = await apiRequest<Order[]>(
-      `/admin/orders?orderStatus=${encodeURIComponent(status)}&search=${encodeURIComponent(search)}`
-    );
-    setOrders(ords);
-  }, []);
+  const loadOrders = useCallback(
+    async (
+      status = filterRef.current.orderFilterStatus,
+      paymentStatus = filterRef.current.orderFilterPaymentStatus,
+      search = filterRef.current.orderSearch
+    ) => {
+      const ords = await apiRequest<Order[]>(
+        `/admin/orders?orderStatus=${encodeURIComponent(status)}&paymentStatus=${encodeURIComponent(
+          paymentStatus
+        )}&search=${encodeURIComponent(search)}`
+      );
+      setOrders(ords);
+    },
+    []
+  );
 
   const loadCore = useCallback(async () => {
     const [ov, prods, cats, cancels, sets, logs] = await Promise.all([
@@ -203,12 +213,12 @@ export function AdminDashboardPage() {
   useEffect(() => {
     if (!adminUser) return;
     const timer = window.setTimeout(() => {
-      loadOrders(orderFilterStatus, orderSearch).catch((err) => {
+      loadOrders(orderFilterStatus, orderFilterPaymentStatus, orderSearch).catch((err) => {
         setBannerMsg(err instanceof Error ? err.message : 'Failed to refresh orders.');
       });
     }, 250);
     return () => window.clearTimeout(timer);
-  }, [adminUser, orderFilterStatus, orderSearch, loadOrders]);
+  }, [adminUser, orderFilterStatus, orderFilterPaymentStatus, orderSearch, loadOrders]);
 
   const handleLogout = async () => {
     await apiRequest('/admin/auth/logout', { method: 'POST' });
@@ -514,6 +524,9 @@ export function AdminDashboardPage() {
                           <span className="font-semibold tabular-nums">
                             {formatInr(o.totalAmountInr)}
                           </span>
+                          <span className={`px-2 py-0.5 rounded font-semibold ${getPaymentBadgeClasses(o.paymentStatus)}`}>
+                            {o.paymentStatus === 'FAILED' ? 'Failed' : formatStatusLabel(o.paymentStatus)}
+                          </span>
                           <span className="px-2 py-0.5 rounded bg-neutral-100">
                             {formatStatusLabel(o.orderStatus)}
                           </span>
@@ -671,7 +684,7 @@ export function AdminDashboardPage() {
                 onChange={(e) => setOrderFilterStatus(e.target.value)}
                 className="px-4 py-2 text-sm rounded-full bg-white border border-neutral-300"
               >
-                <option value="ALL">All Statuses</option>
+                <option value="ALL">All Order Statuses</option>
                 {[
                   'PENDING',
                   'CONFIRMED',
@@ -686,6 +699,49 @@ export function AdminDashboardPage() {
                   </option>
                 ))}
               </select>
+              <select
+                value={orderFilterPaymentStatus}
+                onChange={(e) => setOrderFilterPaymentStatus(e.target.value)}
+                className="px-4 py-2 text-sm rounded-full bg-white border border-neutral-300"
+              >
+                <option value="ALL">All Payment Statuses</option>
+                {[
+                  'PENDING',
+                  'FAILED',
+                  'ADVANCE_PAID',
+                  'FULLY_PAID',
+                  'COD_BALANCE_PENDING',
+                  'REFUNDED',
+                  'PARTIALLY_REFUNDED',
+                ].map((ps) => (
+                  <option key={ps} value={ps}>
+                    {formatStatusLabel(ps)}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={async () => {
+                  setBannerMsg(null);
+                  try {
+                    const sum = await apiRequest<{
+                      checked: number;
+                      markedPaid: number;
+                      markedFailed: number;
+                      stillPending: number;
+                    }>('/admin/orders/reconcile-pending', { method: 'POST' });
+                    await loadAll();
+                    setBannerMsg(
+                      `Reconciled ${sum.checked} stale Pending orders: ${sum.markedPaid} Paid, ${sum.markedFailed} Failed, ${sum.stillPending} still Pending.`
+                    );
+                  } catch (err) {
+                    setBannerMsg(err instanceof Error ? err.message : 'Reconciliation failed.');
+                  }
+                }}
+                className="px-4 py-2 text-xs font-semibold rounded-full bg-brand-metallic hover:bg-neutral-200 border border-neutral-300"
+              >
+                Recheck Pending (&gt;15m)
+              </button>
             </div>
 
             {orders.length === 0 ? (
@@ -701,9 +757,22 @@ export function AdminDashboardPage() {
                   >
                     <div className="flex flex-wrap items-start justify-between gap-3 border-b border-neutral-100 pb-3">
                       <div className="space-y-0.5 text-xs">
-                        <span className="font-mono text-sm font-bold text-brand-black">
-                          {order.orderNumber}
-                        </span>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono text-sm font-bold text-brand-black">
+                            {order.orderNumber}
+                          </span>
+                          <span
+                            className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${getPaymentBadgeClasses(
+                              order.paymentStatus
+                            )}`}
+                          >
+                            {order.paymentStatus === 'FAILED'
+                              ? 'Payment Failed'
+                              : order.paymentStatus === 'PENDING'
+                                ? 'Payment Pending'
+                                : formatStatusLabel(order.paymentStatus)}
+                          </span>
+                        </div>
                         <p className="text-neutral-700">
                           <strong>{order.customerName}</strong> • {order.customerEmail} • +
                           {order.customerPhone}
@@ -773,6 +842,7 @@ export function AdminDashboardPage() {
                         >
                           {[
                             'PENDING',
+                            'FAILED',
                             'ADVANCE_PAID',
                             'FULLY_PAID',
                             'COD_BALANCE_PENDING',
@@ -1050,11 +1120,16 @@ export function AdminDashboardPage() {
               </label>
             </div>
 
-            {/* GST & Interstate Delivery Controls */}
+            {/* GST & Pan-India Delivery Settings */}
             <div className="rounded-2xl border border-amber-200 bg-amber-50/50 p-5 space-y-4 text-xs">
-              <h3 className="font-bold text-sm text-brand-black">
-                GST Registration &amp; Interstate Delivery Compliance
-              </h3>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="font-bold text-sm text-brand-black">
+                  GST Registration &amp; Receipt Settings
+                </h3>
+                <span className="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 font-semibold">
+                  Pan-India Delivery Enabled (28 States &amp; 8 UTs)
+                </span>
+              </div>
               <div className="grid sm:grid-cols-3 gap-3">
                 <input
                   value={settingsData.settings.gstin || ''}
@@ -1095,35 +1170,6 @@ export function AdminDashboardPage() {
                 <label className="inline-flex items-center gap-2">
                   <input
                     type="checkbox"
-                    checked={settingsData.settings.delhiCheckoutEnabled}
-                    onChange={(e) =>
-                      setSettingsData({
-                        ...settingsData,
-                        settings: {
-                          ...settingsData.settings,
-                          delhiCheckoutEnabled: e.target.checked,
-                        },
-                      })
-                    }
-                  />
-                  Delhi Checkout Enabled
-                </label>
-                <label className="inline-flex items-center gap-2">
-                  <input
-                    type="checkbox"
-                    checked={settingsData.settings.haryanaVisible}
-                    onChange={(e) =>
-                      setSettingsData({
-                        ...settingsData,
-                        settings: { ...settingsData.settings, haryanaVisible: e.target.checked },
-                      })
-                    }
-                  />
-                  Haryana Visible on Storefront
-                </label>
-                <label className="inline-flex items-center gap-2">
-                  <input
-                    type="checkbox"
                     checked={settingsData.settings.gstConfigured}
                     onChange={(e) =>
                       setSettingsData({
@@ -1148,23 +1194,7 @@ export function AdminDashboardPage() {
                       })
                     }
                   />
-                  Tax Professional Reviewed Interstate Rules
-                </label>
-                <label className="inline-flex items-center gap-2 sm:col-span-2 font-semibold">
-                  <input
-                    type="checkbox"
-                    checked={settingsData.settings.haryanaCheckoutEnabled}
-                    onChange={(e) =>
-                      setSettingsData({
-                        ...settingsData,
-                        settings: {
-                          ...settingsData.settings,
-                          haryanaCheckoutEnabled: e.target.checked,
-                        },
-                      })
-                    }
-                  />
-                  Enable Haryana Interstate Checkout (Blocked unless GSTIN + Tax Review checked)
+                  Tax Professional Reviewed GST Rules
                 </label>
               </div>
             </div>

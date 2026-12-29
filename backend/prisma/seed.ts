@@ -70,13 +70,15 @@ async function main() {
       fullPaymentDiscountInr: 200,
       shippingFeeInr: 99,
       announcementBanner:
-        'Delhi NCR Launch: Flat ₹200 OFF on Full Online Payment • COD available with ₹499 advance • Dispatching from Delhi',
+        'Pan-India Delivery: Flat ₹200 OFF on Full Online Payment • COD available with ₹499 advance • Flat ₹99 shipping across India',
       announcementActive: true,
       delhiCheckoutEnabled: true,
       haryanaVisible: true,
-      haryanaCheckoutEnabled: false,
+      haryanaCheckoutEnabled: true,
       gstConfigured: false,
       gstProfessionalReviewed: false,
+      shippingPolicySummary:
+        'Dispatched from New Delhi. Delivering across all 28 Indian states and 8 union territories with flat ₹99 shipping per order.',
     },
   });
 

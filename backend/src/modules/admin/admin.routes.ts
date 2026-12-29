@@ -19,6 +19,7 @@ import {
 import { normalizeIndianPhone, slugify } from '../../utils/slug.js';
 import { productIncludeConfig, serializeProduct } from '../products/product.serializer.js';
 import { buildOrderReceipt } from '../orders/receipt.helper.js';
+import { reconcileStalePendingOrders } from '../payments/reconcile.service.js';
 
 export const adminRouter = Router();
 adminRouter.use(requireAdminAuth);
@@ -165,8 +166,8 @@ adminRouter.get(
     const lowStockVariants = activeVariants.filter((v) => v.stock > 0 && v.stock <= 2);
 
     const totalOrders = orders.length;
-    const pendingOrders = orders.filter((o) =>
-      ['PENDING', 'CONFIRMED', 'PROCESSING'].includes(o.orderStatus)
+    const pendingOrders = orders.filter(
+      (o) => ['PENDING', 'CONFIRMED', 'PROCESSING'].includes(o.orderStatus) && o.paymentStatus !== 'FAILED'
     ).length;
     const completedOrders = orders.filter((o) => o.orderStatus === 'DELIVERED').length;
     const confirmedOrBeyond = orders.filter(
@@ -632,6 +633,14 @@ adminRouter.post(
   })
 );
 
+adminRouter.post(
+  '/orders/reconcile-pending',
+  asyncHandler(async (_req, res) => {
+    const summary = await reconcileStalePendingOrders(15);
+    res.json({ success: true, data: summary });
+  })
+);
+
 adminRouter.delete(
   '/products/:id/images/:imageId',
   asyncHandler(async (req, res) => {
@@ -732,6 +741,24 @@ adminRouter.patch(
 
     const { orderStatus, note } = req.body as { orderStatus: string; note?: string };
     if (
+      order.paymentStatus === 'FAILED' &&
+      ['CONFIRMED', 'PROCESSING', 'SHIPPED', 'OUT_FOR_DELIVERY', 'DELIVERED'].includes(orderStatus)
+    ) {
+      throw new BadRequestError(
+        `Order ${order.orderNumber} has a Failed payment and cannot be confirmed or shipped.`,
+        'PAYMENT_FAILED_CANNOT_CONFIRM'
+      );
+    }
+    if (
+      order.paymentStatus === 'PENDING' &&
+      ['SHIPPED', 'OUT_FOR_DELIVERY', 'DELIVERED'].includes(orderStatus)
+    ) {
+      throw new BadRequestError(
+        `Order ${order.orderNumber} payment is still Pending and cannot be shipped yet.`,
+        'PAYMENT_PENDING_CANNOT_SHIP'
+      );
+    }
+    if (
       orderStatus === 'CANCELLED' &&
       ['SHIPPED', 'OUT_FOR_DELIVERY', 'DELIVERED'].includes(order.orderStatus)
     ) {
@@ -812,6 +839,14 @@ adminRouter.patch(
   })
 );
 
+adminRouter.post(
+  '/orders/reconcile-pending',
+  asyncHandler(async (_req, res) => {
+    const summary = await reconcileStalePendingOrders(15);
+    res.json({ success: true, data: summary });
+  })
+);
+
 adminRouter.patch(
   '/orders/:orderNumber/shipping',
   validateBody(
@@ -830,6 +865,12 @@ adminRouter.patch(
     if (!order) throw new NotFoundError('Order not found.');
     if (order.orderStatus === 'CANCELLED') {
       throw new BadRequestError('Cannot ship a cancelled order.');
+    }
+    if (order.paymentStatus === 'FAILED') {
+      throw new BadRequestError('Cannot ship an order whose payment failed.');
+    }
+    if (order.paymentStatus === 'PENDING' && req.body.markShipped) {
+      throw new BadRequestError('Cannot mark an order shipped while payment is still pending.');
     }
 
     const body = req.body as {
@@ -881,12 +922,21 @@ adminRouter.patch(
   })
 );
 
+adminRouter.post(
+  '/orders/reconcile-pending',
+  asyncHandler(async (_req, res) => {
+    const summary = await reconcileStalePendingOrders(15);
+    res.json({ success: true, data: summary });
+  })
+);
+
 adminRouter.patch(
   '/orders/:orderNumber/payment-status',
   validateBody(
     z.object({
       paymentStatus: z.enum([
         'PENDING',
+        'FAILED',
         'ADVANCE_PAID',
         'FULLY_PAID',
         'COD_BALANCE_PENDING',
@@ -918,6 +968,14 @@ adminRouter.patch(
     });
 
     res.json({ success: true, data: updated });
+  })
+);
+
+adminRouter.post(
+  '/orders/reconcile-pending',
+  asyncHandler(async (_req, res) => {
+    const summary = await reconcileStalePendingOrders(15);
+    res.json({ success: true, data: summary });
   })
 );
 
@@ -1177,12 +1235,12 @@ const updateSettingsSchema = z
     shippingPolicySummary: z.string().trim().min(10).max(1000),
   })
   .superRefine((val, ctx) => {
-    if (val.gstConfigured || val.haryanaCheckoutEnabled) {
+    if (val.gstConfigured) {
       if (!val.gstin || !gstinRegex.test(val.gstin)) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           path: ['gstin'],
-          message: 'A valid 15-character Indian GSTIN is required before enabling GST or Haryana interstate checkout.',
+          message: 'A valid 15-character Indian GSTIN is required before enabling GST tax invoices.',
         });
       }
       if (!val.gstLegalName) {
@@ -1192,14 +1250,6 @@ const updateSettingsSchema = z
           message: 'Registered legal business name is required with GSTIN.',
         });
       }
-    }
-    if (val.haryanaCheckoutEnabled && (!val.gstConfigured || !val.gstProfessionalReviewed)) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['haryanaCheckoutEnabled'],
-        message:
-          'Interstate Haryana checkout requires GST configuration AND confirmation that a tax professional reviewed interstate compliance.',
-      });
     }
   });
 
@@ -1221,6 +1271,14 @@ adminRouter.patch(
       },
     });
     res.json({ success: true, data: updated });
+  })
+);
+
+adminRouter.post(
+  '/orders/reconcile-pending',
+  asyncHandler(async (_req, res) => {
+    const summary = await reconcileStalePendingOrders(15);
+    res.json({ success: true, data: summary });
   })
 );
 

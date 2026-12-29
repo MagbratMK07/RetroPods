@@ -1,4 +1,5 @@
 import type { StoreSettings } from '@prisma/client';
+import { normalizeIndianState } from './indiaGeography.js';
 
 export type PaymentMethodType = 'COD' | 'FULL_ONLINE';
 
@@ -103,104 +104,47 @@ export function inferRegionFromPin(pinCode: string): 'Delhi' | 'Haryana' | 'Othe
 export function validateDeliveryCoverage(
   stateInput: string,
   pinCodeInput: string,
-  settings: Pick<
-    StoreSettings,
-    | 'delhiCheckoutEnabled'
-    | 'haryanaVisible'
-    | 'haryanaCheckoutEnabled'
-    | 'gstConfigured'
-    | 'gstin'
-    | 'gstProfessionalReviewed'
+  _settings?: Partial<
+    Pick<
+      StoreSettings,
+      | 'delhiCheckoutEnabled'
+      | 'haryanaVisible'
+      | 'haryanaCheckoutEnabled'
+      | 'gstConfigured'
+      | 'gstin'
+      | 'gstProfessionalReviewed'
+    >
   >
 ): CoverageValidationResult {
   const pinCode = pinCodeInput.trim();
-  const normalizedState = stateInput.trim();
-  const pinRegion = inferRegionFromPin(pinCode);
+  const normalizedInput = stateInput.trim();
 
-  if (!pinRegion) {
+  if (!/^[1-9]\d{5}$/.test(pinCode)) {
     return {
       eligible: false,
-      normalizedState,
+      normalizedState: normalizedInput,
       pinCode,
       reasonCode: 'INVALID_PIN',
       message: 'Please enter a valid 6-digit Indian PIN code.',
     };
   }
 
-  const lowerState = normalizedState.toLowerCase();
-  const canonicalState =
-    lowerState === 'delhi' || lowerState === 'new delhi' || lowerState === 'delhi ncr'
-      ? 'Delhi'
-      : lowerState === 'haryana'
-        ? 'Haryana'
-        : normalizedState;
-
-  if (canonicalState === 'Delhi') {
-    if (pinRegion !== 'Delhi') {
-      return {
-        eligible: false,
-        normalizedState: canonicalState,
-        pinCode,
-        reasonCode: 'PIN_STATE_MISMATCH',
-        message: `PIN code ${pinCode} does not belong to Delhi (Delhi PIN codes begin with 110).`,
-      };
-    }
-    if (!settings.delhiCheckoutEnabled) {
-      return {
-        eligible: false,
-        normalizedState: canonicalState,
-        pinCode,
-        reasonCode: 'DELHI_DISABLED',
-        message: 'Deliveries to Delhi are temporarily paused by the store administrator.',
-      };
-    }
+  const canonicalState = normalizeIndianState(normalizedInput);
+  if (!canonicalState) {
     return {
-      eligible: true,
-      normalizedState: 'Delhi',
+      eligible: false,
+      normalizedState: normalizedInput,
       pinCode,
-      reasonCode: 'ELIGIBLE',
-      message: 'Delivery available in Delhi (Dispatched from our Delhi workshop).',
-    };
-  }
-
-  if (canonicalState === 'Haryana') {
-    if (pinRegion !== 'Haryana') {
-      return {
-        eligible: false,
-        normalizedState: canonicalState,
-        pinCode,
-        reasonCode: 'PIN_STATE_MISMATCH',
-        message: `PIN code ${pinCode} does not belong to Haryana (Haryana PIN codes are 121xxx–136xxx).`,
-      };
-    }
-    const interstateReady =
-      settings.haryanaCheckoutEnabled &&
-      settings.gstConfigured &&
-      Boolean(settings.gstin && settings.gstin.trim().length === 15);
-    if (!interstateReady) {
-      return {
-        eligible: false,
-        normalizedState: 'Haryana',
-        pinCode,
-        reasonCode: 'HARYANA_GST_PENDING',
-        message:
-          'Haryana delivery is visible for upcoming launch, but checkout is currently disabled until interstate GST configuration and tax compliance review are completed.',
-      };
-    }
-    return {
-      eligible: true,
-      normalizedState: 'Haryana',
-      pinCode,
-      reasonCode: 'ELIGIBLE',
-      message: 'Delivery available in Haryana (GST-configured interstate checkout enabled).',
+      reasonCode: 'STATE_BLOCKED',
+      message: 'Please select a valid Indian state or union territory.',
     };
   }
 
   return {
-    eligible: false,
+    eligible: true,
     normalizedState: canonicalState,
     pinCode,
-    reasonCode: 'STATE_BLOCKED',
-    message: `Sorry, RetroPods currently delivers only within Delhi${settings.haryanaVisible ? ' (Haryana launching soon)' : ''}. Checkout is unavailable for ${canonicalState}.`,
+    reasonCode: 'ELIGIBLE',
+    message: `Delivery available across India in ${canonicalState} (Flat ₹99 shipping from New Delhi).`,
   };
 }

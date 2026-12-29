@@ -100,8 +100,7 @@ export function HomePage() {
 
             <p className="text-base sm:text-lg text-neutral-600 max-w-xl leading-relaxed">
               Discover brand-new sealed collector finds and rigorously inspected pre-owned Apple
-              iPods—complete with verified battery health, cosmetic grading, and transparent Delhi
-              dispatch.
+              iPods—complete with verified battery health, cosmetic grading, and pan-India dispatch.
             </p>
 
             <div className="flex flex-wrap items-center gap-3 pt-2">
@@ -137,7 +136,7 @@ export function HomePage() {
               <div className="flex items-center gap-2 bg-white/80 rounded-xl px-3.5 py-2.5 border border-neutral-200">
                 <Truck className="w-4 h-4 text-neutral-800 shrink-0" />
                 <span>
-                  Delhi Dispatch • Flat <strong>₹{config?.store.shippingFeeInr ?? 99}</strong>
+                  Pan-India Shipping • Flat <strong>₹{config?.store.shippingFeeInr ?? 99}</strong>
                 </span>
               </div>
             </div>
@@ -334,9 +333,9 @@ export function HomePage() {
             </div>
             <div className="rounded-2xl bg-white p-5 border border-neutral-200 shadow-subtle">
               <Truck className="w-6 h-6 text-brand-black mb-3" />
-              <h3 className="font-semibold text-brand-black text-sm">Delhi NCR Coverage</h3>
+              <h3 className="font-semibold text-brand-black text-sm">Pan-India Delivery</h3>
               <p className="mt-1 text-xs text-neutral-600 leading-relaxed">
-                Active checkout across Delhi with manual tracking &amp; ₹99 flat shipping.
+                Shipping across all 28 states &amp; 8 union territories with ₹99 flat shipping.
               </p>
             </div>
           </div>

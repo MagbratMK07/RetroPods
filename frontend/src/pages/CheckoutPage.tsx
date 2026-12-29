@@ -1,9 +1,21 @@
 import { AlertCircle, CheckCircle2, Lock, ShieldCheck, Truck } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useStore } from '../context/StoreContext';
 import { apiRequest } from '../lib/api';
 import { formatCondition, formatInr } from '../lib/format';
+import {
+  INDIA_STATES_AND_UTS,
+  normalizeIndianStateFrontend,
+  resolvePinQuickHint,
+} from '../lib/indiaGeography';
+import {
+  clearActivePaymentAttempt,
+  getActivePaymentAttempt,
+  launchGatewayCheckout,
+  verifyPaymentWithServer,
+  type GatewayPaymentPayload,
+} from '../lib/paymentRunner';
 import type { PaymentMethodType } from '../types/api';
 
 interface PreviewResponse {
@@ -46,43 +58,8 @@ interface InitiateCheckoutResponse {
   reusedIdempotentOrder: boolean;
   orderNumber: string;
   orderId: string;
-  payment: {
-    provider: 'cashfree' | 'razorpay';
-    environment: 'sandbox' | 'live';
-    gatewayOrderId: string;
-    paymentSessionId?: string;
-    publicKeyId?: string;
-    amountInr: number;
-    amountSubunit: number;
-    currency: 'INR';
-  };
+  payment: GatewayPaymentPayload;
   guestAccessToken: string | null;
-}
-
-declare global {
-  interface Window {
-    Cashfree?: (opts: { mode: 'sandbox' | 'production' }) => {
-      checkout: (opts: { paymentSessionId: string; redirectTarget: string }) => Promise<unknown>;
-    };
-    Razorpay?: new (opts: Record<string, unknown>) => {
-      open: () => void;
-    };
-  }
-}
-
-function loadExternalScript(src: string): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (document.querySelector(`script[src="${src}"]`)) {
-      resolve();
-      return;
-    }
-    const s = document.createElement('script');
-    s.src = src;
-    s.async = true;
-    s.onload = () => resolve();
-    s.onerror = () => reject(new Error(`Failed to load payment SDK: ${src}`));
-    document.body.appendChild(s);
-  });
 }
 
 export function CheckoutPage() {
@@ -108,9 +85,11 @@ export function CheckoutPage() {
   const [shippingLine1, setShippingLine1] = useState('');
   const [shippingLine2, setShippingLine2] = useState('');
   const [shippingLandmark, setShippingLandmark] = useState('');
-  const [shippingCity, setShippingCity] = useState('New Delhi');
-  const [shippingState, setShippingState] = useState('Delhi');
+  const [shippingCity, setShippingCity] = useState('');
+  const [shippingState, setShippingState] = useState('');
   const [shippingPinCode, setShippingPinCode] = useState('');
+  const [pinHint, setPinHint] = useState<string | null>(null);
+  const pinReqRef = useRef(0);
   const [acceptedNoReturnPolicy, setAcceptedNoReturnPolicy] = useState(false);
   const [notes, setNotes] = useState('');
 
@@ -134,6 +113,39 @@ function createIdempotencyKey() {
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  // Handle browser Back button or bfcache restore after leaving payment checkout
+  useEffect(() => {
+    const checkAbortedAttempt = async () => {
+      const pendingAttempt = getActivePaymentAttempt();
+      if (!pendingAttempt) return;
+      clearActivePaymentAttempt();
+      try {
+        const res = await verifyPaymentWithServer(pendingAttempt.gatewayOrderId);
+        if (res.paid && !isBuyNow) {
+          await clearCart().catch(() => {});
+        }
+        const gq = pendingAttempt.guestAccessToken
+          ? `&token=${encodeURIComponent(pendingAttempt.guestAccessToken)}`
+          : '';
+        navigate(
+          `/checkout/status?orderNumber=${encodeURIComponent(pendingAttempt.orderNumber)}&order_id=${encodeURIComponent(
+            pendingAttempt.gatewayOrderId
+          )}${gq}`,
+          { replace: true }
+        );
+      } catch {
+        // User remains cleanly on checkout with cart intact
+      }
+    };
+
+    void checkAbortedAttempt();
+    const handlePageShow = () => {
+      void checkAbortedAttempt();
+    };
+    window.addEventListener('pageshow', handlePageShow);
+    return () => window.removeEventListener('pageshow', handlePageShow);
+  }, [clearCart, isBuyNow, navigate]);
+
   // Autofill logged-in customer details and default address
   useEffect(() => {
     if (user) {
@@ -147,10 +159,53 @@ function createIdempotencyKey() {
       setShippingLine2((v) => v || defAddr.line2 || '');
       setShippingLandmark((v) => v || defAddr.landmark || '');
       setShippingCity((v) => v || defAddr.city);
-      setShippingState(defAddr.state);
+      setShippingState((v) => v || normalizeIndianStateFrontend(defAddr.state));
       setShippingPinCode((v) => v || defAddr.pinCode);
     }
   }, [user, addresses]);
+
+  const handleShippingPinChange = async (rawVal: string) => {
+    const pin = rawVal.replace(/\D/g, '').slice(0, 6);
+    setShippingPinCode(pin);
+    setPinHint(null);
+    const reqId = ++pinReqRef.current;
+
+    if (pin.length < 6) {
+      return;
+    }
+
+    if (!/^[1-9]\d{5}$/.test(pin)) {
+      setPinHint('Invalid PIN code. Enter a 6-digit PIN starting from 1–9.');
+      return;
+    }
+
+    const quick = resolvePinQuickHint(pin);
+    if (quick) {
+      setShippingCity(quick.city);
+      setShippingState(quick.state);
+      setPinHint(`Auto-filled: ${quick.city}, ${quick.state}`);
+    }
+
+    try {
+      const resolved = await apiRequest<{
+        valid: boolean;
+        pinCode: string;
+        city: string;
+        state: string;
+      }>(`/store/pincode/${pin}`, { omitCredentials: true });
+      if (pinReqRef.current !== reqId) return;
+      if (resolved.valid) {
+        setShippingCity(resolved.city);
+        setShippingState(resolved.state);
+        setPinHint(`PIN verified: ${resolved.city}, ${resolved.state}`);
+      }
+    } catch {
+      if (pinReqRef.current !== reqId) return;
+      if (!quick) {
+        setPinHint('PIN entered. Verify your City & State below.');
+      }
+    }
+  };
 
   // Fetch server-computed pricing preview
   useEffect(() => {
@@ -195,8 +250,9 @@ function createIdempotencyKey() {
     setShippingLine2(found.line2 || '');
     setShippingLandmark(found.landmark || '');
     setShippingCity(found.city);
-    setShippingState(found.state);
+    setShippingState(normalizeIndianStateFrontend(found.state));
     setShippingPinCode(found.pinCode);
+    setPinHint(null);
   };
 
   const handleCheckoutSubmit = async (e: React.FormEvent) => {
@@ -234,102 +290,27 @@ function createIdempotencyKey() {
         throw new Error('Payment session could not be initialized. Please try again.');
       }
 
-      // Launch real Payment Gateway SDK (Cashfree or Razorpay)
-      if (initRes.payment.provider === 'cashfree') {
-        await loadExternalScript('https://sdk.cashfree.com/js/v3/cashfree.js');
-        if (!window.Cashfree || !initRes.payment.paymentSessionId) {
-          throw new Error('Cashfree checkout session did not initialize.');
-        }
-        const cf = window.Cashfree({
-          mode: initRes.payment.environment === 'live' ? 'production' : 'sandbox',
-        });
-        const cfResult = (await cf.checkout({
-          paymentSessionId: initRes.payment.paymentSessionId,
-          redirectTarget: '_modal',
-        })) as
-          | { error?: { message?: string }; redirect?: boolean; paymentDetails?: { paymentMessage?: string } }
-          | undefined;
+      // Launch configured Payment Gateway SDK (monitors popup close, Back button, and tab close)
+      const verifyRes = await launchGatewayCheckout({
+        orderNumber: initRes.orderNumber,
+        payment: initRes.payment,
+        guestAccessToken: initRes.guestAccessToken,
+        prefill: {
+          name: customerName,
+          email: customerEmail,
+          phone: customerPhone,
+        },
+      });
 
-        // After modal completes/closes, verify server-side directly with Cashfree API
-        const verifyRes = await apiRequest<{
-          paid: boolean;
-          orderNumber: string;
-          message?: string;
-        }>('/payments/verify', {
-          method: 'POST',
-          body: JSON.stringify({ gatewayOrderId: initRes.payment.gatewayOrderId }),
-        });
-
-        if (!verifyRes.paid && cfResult?.error?.message) {
-          throw new Error(
-            `${cfResult.error.message} (If this persists on live mode, confirm your domain is whitelisted in Cashfree Dashboard.)`
-          );
-        }
-
-        if (verifyRes.paid && !isBuyNow) {
-          await clearCart().catch(() => {});
-        }
-        navigate(
-          `/checkout/status?orderNumber=${encodeURIComponent(initRes.orderNumber)}&order_id=${encodeURIComponent(
-            initRes.payment.gatewayOrderId
-          )}${guestQuery}`
-        );
-      } else if (initRes.payment.provider === 'razorpay') {
-        await loadExternalScript('https://checkout.razorpay.com/v1/checkout.js');
-        if (!window.Razorpay || !initRes.payment.publicKeyId) {
-          throw new Error('Razorpay Checkout SDK failed to initialize.');
-        }
-
-        await new Promise<void>((resolve, reject) => {
-          const rzp = new window.Razorpay!({
-            key: initRes.payment.publicKeyId,
-            amount: initRes.payment.amountSubunit,
-            currency: 'INR',
-            name: 'RetroPods',
-            description: `Order ${initRes.orderNumber}`,
-            order_id: initRes.payment.gatewayOrderId,
-            prefill: {
-              name: customerName,
-              email: customerEmail,
-              contact: customerPhone,
-            },
-            handler: async (response: {
-              razorpay_order_id: string;
-              razorpay_payment_id: string;
-              razorpay_signature: string;
-            }) => {
-              try {
-                const verifyRes = await apiRequest<{ paid: boolean }>('/payments/verify', {
-                  method: 'POST',
-                  body: JSON.stringify({
-                    gatewayOrderId: response.razorpay_order_id,
-                    gatewayPaymentId: response.razorpay_payment_id,
-                    signature: response.razorpay_signature,
-                  }),
-                });
-                if (verifyRes.paid && !isBuyNow) {
-                  await clearCart().catch(() => {});
-                }
-                navigate(
-                  `/checkout/status?orderNumber=${encodeURIComponent(
-                    initRes.orderNumber
-                  )}&order_id=${encodeURIComponent(initRes.payment.gatewayOrderId)}${guestQuery}`
-                );
-                resolve();
-              } catch (err) {
-                reject(err);
-              }
-            },
-            modal: {
-              ondismiss: () => {
-                reject(new Error('Payment modal dismissed before completion. Inventory was not deducted.'));
-              },
-            },
-            theme: { color: '#0071E3' },
-          });
-          rzp.open();
-        });
+      if (verifyRes.paid && !isBuyNow) {
+        await clearCart().catch(() => {});
       }
+
+      navigate(
+        `/checkout/status?orderNumber=${encodeURIComponent(initRes.orderNumber)}&order_id=${encodeURIComponent(
+          initRes.payment.gatewayOrderId
+        )}${guestQuery}`
+      );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Checkout failed.');
     } finally {
@@ -451,7 +432,7 @@ function createIdempotencyKey() {
             <div className="flex items-center justify-between gap-2">
               <h2 className="text-lg font-bold text-brand-black">2. Delivery Address</h2>
               <span className="inline-flex items-center gap-1 text-xs text-neutral-500">
-                <Truck className="w-3.5 h-3.5" /> Warehouse: Delhi
+                <Truck className="w-3.5 h-3.5" /> Pan-India Delivery • Dispatched from Delhi
               </span>
             </div>
 
@@ -489,38 +470,46 @@ function createIdempotencyKey() {
               </div>
 
               <div>
-                <label className="text-xs font-medium text-neutral-700 block mb-1">State *</label>
-                <select
-                  value={shippingState}
-                  onChange={(e) => setShippingState(e.target.value)}
-                  className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-neutral-300 bg-white"
-                >
-                  <option value="Delhi">Delhi (Checkout Enabled)</option>
-                  {config?.delivery.haryanaVisible && (
-                    <option value="Haryana">
-                      Haryana{' '}
-                      {config.delivery.haryanaCheckoutEnabled
-                        ? '(Checkout Enabled)'
-                        : '(Visible — Checkout Disabled Pending GST)'}
-                    </option>
-                  )}
-                  <option value="Maharashtra">Other States (Blocked)</option>
-                  <option value="Uttar Pradesh">Uttar Pradesh (Blocked)</option>
-                  <option value="Karnataka">Karnataka (Blocked)</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="text-xs font-medium text-neutral-700 block mb-1">PIN Code *</label>
+                <label className="text-xs font-medium text-neutral-700 block mb-1">
+                  PIN Code (Auto-fills City &amp; State) *
+                </label>
                 <input
                   required
                   maxLength={6}
                   pattern="[1-9][0-9]{5}"
                   value={shippingPinCode}
-                  onChange={(e) => setShippingPinCode(e.target.value.replace(/\D/g, ''))}
-                  placeholder="110001"
+                  onChange={(e) => void handleShippingPinChange(e.target.value)}
+                  placeholder="e.g. 400001"
                   className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-neutral-300 font-mono"
                 />
+                {pinHint && (
+                  <p
+                    className={`mt-1 text-[11px] font-medium ${
+                      pinHint.startsWith('Invalid') ? 'text-red-600' : 'text-emerald-700'
+                    }`}
+                  >
+                    {pinHint}
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label className="text-xs font-medium text-neutral-700 block mb-1">
+                  State / Union Territory *
+                </label>
+                <select
+                  required
+                  value={shippingState}
+                  onChange={(e) => setShippingState(e.target.value)}
+                  className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-neutral-300 bg-white"
+                >
+                  <option value="">Select State / Union Territory</option>
+                  {INDIA_STATES_AND_UTS.map((stateName) => (
+                    <option key={stateName} value={stateName}>
+                      {stateName}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <div className="sm:col-span-2">
@@ -660,7 +649,7 @@ function createIdempotencyKey() {
                   )}
 
                   <div className="flex justify-between">
-                    <span className="text-neutral-600">Shipping Charge (Delhi)</span>
+                    <span className="text-neutral-600">Shipping Charge (Pan-India Flat)</span>
                     <span className="font-medium tabular-nums">
                       {formatInr(preview.pricing.shippingFeeInr)}
                     </span>

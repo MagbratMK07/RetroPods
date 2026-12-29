@@ -1,6 +1,6 @@
-import { Printer } from 'lucide-react';
+import { Clock, Printer, XCircle } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { useParams, useSearchParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { RetroPodsLogo } from '../components/RetroPodsLogo';
 import { apiRequest } from '../lib/api';
 import { formatCondition, formatDate, formatInr, formatStatusLabel } from '../lib/format';
@@ -51,6 +51,47 @@ export function ReceiptPage({ adminMode = false }: { adminMode?: boolean }) {
   }
 
   const { order } = receipt;
+
+  if (!adminMode && (order.paymentStatus === 'PENDING' || order.paymentStatus === 'FAILED')) {
+    const isPending = order.paymentStatus === 'PENDING';
+    const tokenQs = token ? `?token=${encodeURIComponent(token)}` : '';
+    return (
+      <div className="max-w-xl mx-auto px-4 py-16">
+        <div className="rounded-3xl border border-neutral-200 bg-white p-8 shadow-subtle text-center space-y-4">
+          {isPending ? (
+            <Clock className="w-12 h-12 text-amber-500 mx-auto" />
+          ) : (
+            <XCircle className="w-12 h-12 text-red-600 mx-auto" />
+          )}
+          <p className="text-xs font-mono uppercase tracking-widest text-neutral-500">
+            {order.orderNumber}
+          </p>
+          <h1 className="text-2xl font-bold text-brand-black">
+            {isPending ? 'Payment processing' : 'Payment Failed — No Paid Receipt'}
+          </h1>
+          <p className="text-sm text-neutral-600">
+            {isPending
+              ? 'Your payment is still processing at the bank. Your official receipt will unlock once payment succeeds.'
+              : 'This payment was not completed, so no paid receipt was issued and inventory was not reduced.'}
+          </p>
+          <div className="flex flex-wrap justify-center gap-3 pt-2">
+            <Link
+              to={`/checkout/status?orderNumber=${encodeURIComponent(order.orderNumber)}${tokenQs.replace('?', '&')}`}
+              className="px-5 py-2.5 rounded-full bg-brand-blue text-white text-xs font-semibold"
+            >
+              {isPending ? 'Check Payment Status' : 'Retry payment'}
+            </Link>
+            <Link
+              to="/cart"
+              className="px-5 py-2.5 rounded-full border border-neutral-300 text-xs font-semibold"
+            >
+              Back to Cart
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="max-w-3xl mx-auto px-4 py-10 space-y-6">

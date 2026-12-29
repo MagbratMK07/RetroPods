@@ -93,6 +93,8 @@ export interface PublicStoreConfig {
   };
   delivery: {
     currency: 'INR';
+    panIndiaEnabled?: boolean;
+    statesAndUts?: string[];
     delhiCheckoutEnabled: boolean;
     haryanaVisible: boolean;
     haryanaCheckoutEnabled: boolean;
@@ -202,6 +204,7 @@ export interface Order {
     | 'CANCELLED';
   paymentStatus:
     | 'PENDING'
+    | 'FAILED'
     | 'ADVANCE_PAID'
     | 'FULLY_PAID'
     | 'COD_BALANCE_PENDING'

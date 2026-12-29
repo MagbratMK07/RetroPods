@@ -133,33 +133,87 @@ export class CashfreeGateway implements PaymentGateway {
       { method: 'GET', headers }
     );
     const paymentsList = (await paymentsRes.json().catch(() => [])) as Array<Record<string, unknown>>;
-    const successfulPayment = Array.isArray(paymentsList)
-      ? paymentsList.find((p) => String(p.payment_status ?? '').toUpperCase() === 'SUCCESS')
-      : undefined;
-    const failedPayment = Array.isArray(paymentsList)
-      ? paymentsList.find((p) =>
-          ['FAILED', 'USER_DROPPED', 'VOID'].includes(String(p.payment_status ?? '').toUpperCase())
-        )
-      : undefined;
+    const attempts = Array.isArray(paymentsList) ? paymentsList : [];
 
-    const paid = orderStatus === 'PAID' || Boolean(successfulPayment);
+    // Strict ordered evaluation:
+    // 1. Any attempt is SUCCESS (or order is PAID) -> Paid
+    const successfulPayment = attempts.find(
+      (p) => String(p.payment_status ?? '').toUpperCase() === 'SUCCESS'
+    );
+    if (orderStatus === 'PAID' || Boolean(successfulPayment)) {
+      return {
+        verified: true,
+        paid: true,
+        pending: false,
+        failed: false,
+        gatewayOrderId: String(orderData.order_id ?? input.gatewayOrderId),
+        gatewayPaymentId: successfulPayment?.cf_payment_id
+          ? String(successfulPayment.cf_payment_id)
+          : input.gatewayPaymentId,
+        amountInr:
+          typeof orderData.order_amount === 'number'
+            ? Math.round(orderData.order_amount)
+            : undefined,
+        statusText: 'PAID',
+        rawSummary: {
+          order_status: orderData.order_status,
+          order_amount: orderData.order_amount,
+          cf_payment_id: successfulPayment?.cf_payment_id,
+          attempt_statuses: attempts.map((a) => a.payment_status),
+        },
+      };
+    }
+
+    // 2. Else any attempt is PENDING at bank -> Pending ("Payment processing")
+    const pendingPayment = attempts.find(
+      (p) => String(p.payment_status ?? '').toUpperCase() === 'PENDING'
+    );
+    if (pendingPayment) {
+      return {
+        verified: true,
+        paid: false,
+        pending: true,
+        failed: false,
+        gatewayOrderId: String(orderData.order_id ?? input.gatewayOrderId),
+        gatewayPaymentId: pendingPayment.cf_payment_id
+          ? String(pendingPayment.cf_payment_id)
+          : input.gatewayPaymentId,
+        amountInr:
+          typeof orderData.order_amount === 'number'
+            ? Math.round(orderData.order_amount)
+            : undefined,
+        statusText: 'PENDING',
+        rawSummary: {
+          order_status: orderData.order_status,
+          order_amount: orderData.order_amount,
+          cf_payment_id: pendingPayment.cf_payment_id,
+          attempt_statuses: attempts.map((a) => a.payment_status),
+        },
+      };
+    }
+
+    // 3. Else (no attempt, NOT_ATTEMPTED, USER_DROPPED, CANCELLED, VOID, FAILED, EXPIRED, etc.) -> Failed
+    const attemptStatuses = attempts
+      .map((a) => String(a.payment_status ?? '').toUpperCase())
+      .filter(Boolean);
+    const reasonStatus = attemptStatuses[0] || orderStatus || 'FAILED';
+
     return {
       verified: true,
-      paid,
-      failed: !paid && (orderStatus === 'EXPIRED' || orderStatus === 'TERMINATED' || Boolean(failedPayment)),
+      paid: false,
+      pending: false,
+      failed: true,
       gatewayOrderId: String(orderData.order_id ?? input.gatewayOrderId),
-      gatewayPaymentId: successfulPayment?.cf_payment_id
-        ? String(successfulPayment.cf_payment_id)
-        : input.gatewayPaymentId,
+      gatewayPaymentId: input.gatewayPaymentId,
       amountInr:
         typeof orderData.order_amount === 'number'
           ? Math.round(orderData.order_amount)
           : undefined,
-      statusText: orderStatus,
+      statusText: reasonStatus,
       rawSummary: {
         order_status: orderData.order_status,
         order_amount: orderData.order_amount,
-        cf_payment_id: successfulPayment?.cf_payment_id,
+        attempt_statuses: attemptStatuses,
       },
     };
   }
@@ -213,7 +267,8 @@ export class CashfreeGateway implements PaymentGateway {
           ? Math.round(parsed.data.order.order_amount)
           : undefined;
 
-    if (type === 'PAYMENT_SUCCESS_WEBHOOK' || parsed.data?.payment?.payment_status === 'SUCCESS') {
+    const webhookPayStatus = String(parsed.data?.payment?.payment_status ?? '').toUpperCase();
+    if (type === 'PAYMENT_SUCCESS_WEBHOOK' || webhookPayStatus === 'SUCCESS') {
       return {
         signatureValid: true,
         eventType: 'PAYMENT_CAPTURED',
@@ -224,14 +279,19 @@ export class CashfreeGateway implements PaymentGateway {
       };
     }
 
-    if (type === 'PAYMENT_FAILED_WEBHOOK' || type === 'PAYMENT_USER_DROPPED_WEBHOOK') {
+    if (
+      type === 'PAYMENT_FAILED_WEBHOOK' ||
+      type === 'PAYMENT_USER_DROPPED_WEBHOOK' ||
+      type === 'PAYMENT_CANCELLED_WEBHOOK' ||
+      ['FAILED', 'USER_DROPPED', 'CANCELLED', 'VOID', 'NOT_ATTEMPTED'].includes(webhookPayStatus)
+    ) {
       return {
         signatureValid: true,
         eventType: 'PAYMENT_FAILED',
         gatewayOrderId: orderId,
         gatewayPaymentId: paymentId,
         amountInr,
-        rawSummary: { type, orderId },
+        rawSummary: { type, webhookPayStatus, orderId },
       };
     }
 

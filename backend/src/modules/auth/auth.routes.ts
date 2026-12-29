@@ -25,6 +25,7 @@ import {
   UnauthorizedError,
   asyncHandler,
 } from '../../utils/errors.js';
+import { normalizeIndianState } from '../../utils/indiaGeography.js';
 import { isValidIndianMobile, normalizeIndianPhone } from '../../utils/slug.js';
 
 export const authRouter = Router();
@@ -477,7 +478,11 @@ const addressSchema = z.object({
   line2: z.string().trim().max(150).optional().nullable(),
   landmark: z.string().trim().max(100).optional().nullable(),
   city: z.string().trim().min(2).max(60),
-  state: z.string().trim().min(2).max(60),
+  state: z
+    .string()
+    .trim()
+    .transform((val) => normalizeIndianState(val) ?? val)
+    .refine((val) => normalizeIndianState(val) !== null, 'Please select a valid Indian state or union territory'),
   pinCode: z.string().trim().regex(/^[1-9]\d{5}$/, 'Valid 6-digit PIN code required'),
   isDefault: z.boolean().optional().default(false),
 });

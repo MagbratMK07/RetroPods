@@ -1,12 +1,19 @@
 import { Router } from 'express';
 import { z } from 'zod';
+import { env } from '../../config/env.js';
 import { logger } from '../../config/logger.js';
 import { prisma } from '../../db/prisma.js';
 import { getPaymentGateway } from '../../integrations/payments/gatewayFactory.js';
 import type { GatewayProviderName } from '../../integrations/payments/types.js';
-import { validateBody } from '../../middleware/security.js';
+import { optionalCustomerAuth } from '../../middleware/auth.js';
+import { getHttpsRequestOrigin, validateBody } from '../../middleware/security.js';
 import { BadRequestError, NotFoundError, UnauthorizedError, asyncHandler } from '../../utils/errors.js';
-import { captureVerifiedPayment, recordFailedPayment } from '../checkout/checkout.service.js';
+import {
+  captureVerifiedPayment,
+  recordFailedPayment,
+  retryOrderPayment,
+} from '../checkout/checkout.service.js';
+import { reconcileStalePendingOrders } from './reconcile.service.js';
 
 export const paymentsRouter = Router();
 
@@ -60,22 +67,39 @@ paymentsRouter.post(
 
     if (verification.failed) {
       await recordFailedPayment(gatewayOrderId, verification.statusText);
-      return res.status(400).json({
-        success: false,
-        code: 'PAYMENT_FAILED',
-        message: 'Payment failed or was cancelled at the gateway. No inventory was deducted.',
+      const updatedOrder = await prisma.order.findUnique({
+        where: { id: tx.orderId },
+        select: { orderNumber: true, orderStatus: true, paymentStatus: true },
+      });
+      return res.json({
+        success: true,
+        data: {
+          verified: true,
+          paid: false,
+          pending: false,
+          failed: true,
+          statusText: verification.statusText,
+          orderNumber: updatedOrder?.orderNumber ?? tx.order.orderNumber,
+          orderStatus: updatedOrder?.orderStatus ?? tx.order.orderStatus,
+          paymentStatus: updatedOrder?.paymentStatus ?? 'FAILED',
+          message: 'Payment failed or was cancelled before completion. No inventory was deducted.',
+        },
       });
     }
 
-    if (!verification.paid) {
+    if (verification.pending || !verification.paid) {
       return res.status(202).json({
         success: true,
         data: {
           verified: true,
           paid: false,
+          pending: true,
+          failed: false,
           statusText: verification.statusText,
           orderNumber: tx.order.orderNumber,
-          message: 'Payment is still pending confirmation from gateway.',
+          orderStatus: tx.order.orderStatus,
+          paymentStatus: tx.order.paymentStatus,
+          message: 'Payment processing at your bank. Waiting for final confirmation.',
         },
       });
     }
@@ -89,17 +113,135 @@ paymentsRouter.post(
       rawSummary: verification.rawSummary,
     });
 
-    res.json({
+        res.json({
       success: true,
       data: {
         alreadyProcessed: captured.alreadyProcessed,
         verified: true,
         paid: true,
+        pending: false,
+        failed: false,
         orderNumber: captured.order.orderNumber,
         orderStatus: captured.order.orderStatus,
         paymentStatus: captured.order.paymentStatus,
       },
     });
+  })
+);
+
+// Reconciles gateway status when user exits checkout (Back button / tab close / popup dismiss)
+paymentsRouter.post(
+  '/check-exit',
+  validateBody(z.object({ gatewayOrderId: z.string().min(3) })),
+  asyncHandler(async (req, res) => {
+    const { gatewayOrderId } = req.body as { gatewayOrderId: string };
+    const tx = await prisma.paymentTransaction.findUnique({
+      where: { gatewayOrderId },
+      include: { order: true },
+    });
+    if (!tx) {
+      return res.json({ success: true, data: { ignored: true } });
+    }
+    if (tx.status === 'CAPTURED') {
+      return res.json({
+        success: true,
+        data: { paid: true, pending: false, failed: false, orderNumber: tx.order.orderNumber },
+      });
+    }
+
+    const gateway = getPaymentGateway(tx.provider as GatewayProviderName);
+    const verification = await gateway.verifyCallback({ gatewayOrderId });
+    if (!verification.verified) {
+      return res.status(202).json({
+        success: true,
+        data: { verified: false, paid: false, pending: true, failed: false },
+      });
+    }
+
+    if (verification.paid) {
+      const captured = await captureVerifiedPayment({
+        gatewayOrderId,
+        gatewayPaymentId: verification.gatewayPaymentId,
+        verifiedAmountInr: verification.amountInr,
+        signatureVerified: true,
+        webhookVerified: false,
+        rawSummary: verification.rawSummary,
+      });
+      return res.json({
+        success: true,
+        data: {
+          verified: true,
+          paid: true,
+          pending: false,
+          failed: false,
+          orderNumber: captured.order.orderNumber,
+        },
+      });
+    }
+
+    if (verification.pending) {
+      return res.status(202).json({
+        success: true,
+        data: {
+          verified: true,
+          paid: false,
+          pending: true,
+          failed: false,
+          orderNumber: tx.order.orderNumber,
+        },
+      });
+    }
+
+    await recordFailedPayment(gatewayOrderId, `Checkout exit check: ${verification.statusText}`);
+    return res.json({
+      success: true,
+      data: {
+        verified: true,
+        paid: false,
+        pending: false,
+        failed: true,
+        orderNumber: tx.order.orderNumber,
+        paymentStatus: 'FAILED',
+      },
+    });
+  })
+);
+
+paymentsRouter.post(
+  '/retry',
+  optionalCustomerAuth,
+  validateBody(
+    z.object({
+      orderNumber: z.string().min(4).max(60),
+      token: z.string().optional(),
+    })
+  ),
+  asyncHandler(async (req, res) => {
+    const { orderNumber, token } = req.body as { orderNumber: string; token?: string };
+    const result = await retryOrderPayment({
+      orderNumber,
+      userId: req.customer?.id,
+      guestToken: token,
+      publicOrigin: getHttpsRequestOrigin(req) ?? undefined,
+    });
+    res.json({ success: true, data: result });
+  })
+);
+
+paymentsRouter.post(
+  '/reconcile-stale',
+  asyncHandler(async (req, res) => {
+    if (env.CRON_SECRET) {
+      const expectedAuth = `Bearer ${env.CRON_SECRET}`;
+      if (req.headers.authorization !== expectedAuth) {
+        throw new UnauthorizedError('Unauthorized scheduled reconciliation call.', 'CRON_UNAUTHORIZED');
+      }
+    } else if (req.headers['x-vercel-cron'] !== '1') {
+      throw new UnauthorizedError('CRON_SECRET must be configured for reconciliation calls.', 'CRON_UNAUTHORIZED');
+    }
+
+    const summary = await reconcileStalePendingOrders(15);
+    res.json({ success: true, data: summary });
   })
 );
 

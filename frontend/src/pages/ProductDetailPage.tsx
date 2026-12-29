@@ -495,8 +495,8 @@ export function ProductDetailPage() {
                 No-Return Policy
               </Link>{' '}
               (statutory protection applies for defective, damaged, or misrepresented units).
-              Currently delivering in <strong>Delhi</strong> (₹{config?.store.shippingFeeInr ?? 99}{' '}
-              flat shipping).
+              Delivering across <strong>all 28 states &amp; 8 union territories</strong> in India (₹
+              {config?.store.shippingFeeInr ?? 99} flat shipping).
             </div>
           </div>
         </div>

@@ -1,8 +1,9 @@
-import { Heart, Menu, Package, Search, ShoppingBag, User, X } from 'lucide-react';
+import { Heart, Menu, Package, ShoppingBag, User, X } from 'lucide-react';
 import { useState } from 'react';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
 import { useStore } from '../context/StoreContext';
 import { RetroPodsLogo } from './RetroPodsLogo';
+import { SearchBarWithSuggestions } from './SearchBarWithSuggestions';
 
 export function Navbar() {
   const { config, user, cartCount, wishlistProductIds, logoutCustomer } = useStore();
@@ -60,17 +61,16 @@ export function Navbar() {
             </NavLink>
           </div>
 
-          <form onSubmit={handleSearch} className="hidden md:flex items-center relative w-56 lg:w-64">
-            <Search className="w-4 h-4 text-neutral-400 absolute left-3 pointer-events-none" />
-            <input
-              type="search"
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="Search iPods..."
-              aria-label="Search iPods"
-              className="w-full pl-9 pr-3 py-1.5 text-sm rounded-full bg-brand-metallic border border-neutral-200 focus:outline-none focus:border-brand-blue focus:bg-white transition-all"
-            />
-          </form>
+          <SearchBarWithSuggestions
+            value={searchTerm}
+            onChange={setSearchTerm}
+            onSubmit={handleSearch}
+            placeholder="Search iPods..."
+            ariaLabel="Search iPods"
+            formClassName="hidden md:flex items-center relative w-56 lg:w-72"
+            iconClassName="w-4 h-4 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+            inputClassName="w-full pl-9 pr-3 py-1.5 text-sm rounded-full bg-brand-metallic border border-neutral-200 focus:outline-none focus:border-brand-blue focus:bg-white transition-all"
+          />
 
           <div className="flex items-center gap-2 sm:gap-3">
             <Link
@@ -146,16 +146,16 @@ export function Navbar() {
 
         {mobileOpen && (
           <div className="lg:hidden border-t border-neutral-200 bg-white px-4 py-4 space-y-4">
-            <form onSubmit={handleSearch} className="relative">
-              <Search className="w-4 h-4 text-neutral-400 absolute left-3 top-2.5" />
-              <input
-                type="search"
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="Search Classic, Nano, Shuffle, Touch..."
-                className="w-full pl-9 pr-3 py-2 text-sm rounded-xl bg-brand-metallic border border-neutral-200"
-              />
-            </form>
+            <SearchBarWithSuggestions
+              value={searchTerm}
+              onChange={setSearchTerm}
+              onSubmit={handleSearch}
+              onSelectSuggestion={() => setMobileOpen(false)}
+              placeholder="Search Classic, Nano, Shuffle, Touch..."
+              formClassName="relative"
+              iconClassName="w-4 h-4 text-neutral-400 absolute left-3 top-2.5 pointer-events-none"
+              inputClassName="w-full pl-9 pr-3 py-2 text-sm rounded-xl bg-brand-metallic border border-neutral-200"
+            />
             <div className="grid grid-cols-2 gap-2 text-sm font-medium">
               <Link to="/shop" onClick={() => setMobileOpen(false)} className="py-2 px-3 rounded-lg hover:bg-neutral-100">
                 Shop All

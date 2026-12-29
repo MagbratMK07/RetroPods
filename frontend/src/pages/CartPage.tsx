@@ -16,7 +16,7 @@ export function CartPage() {
       <div className="border-b border-neutral-200 pb-6 mb-8">
         <h1 className="text-3xl font-bold text-brand-black">Shopping Cart</h1>
         <p className="mt-1 text-sm text-neutral-600">
-          Multi-item checkout enabled • Delhi delivery ₹{shipping} flat.
+          Multi-item checkout enabled • Pan-India flat shipping ₹{shipping}.
         </p>
       </div>
 
@@ -119,7 +119,7 @@ export function CartPage() {
                   <span className="font-semibold tabular-nums">{formatInr(subtotal)}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-neutral-600">Delhi Flat Shipping</span>
+                  <span className="text-neutral-600">Pan-India Flat Shipping</span>
                   <span className="font-semibold tabular-nums">{formatInr(shipping)}</span>
                 </div>
               </div>

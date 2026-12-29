@@ -1,8 +1,9 @@
 import { Heart, MapPin, Package, Plus, Trash2, User } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, Navigate } from 'react-router-dom';
 import { useStore } from '../context/StoreContext';
 import { apiRequest } from '../lib/api';
+import { INDIA_STATES_AND_UTS, resolvePinQuickHint } from '../lib/indiaGeography';
 
 export function AccountPage() {
   const { user, addresses, authLoading, refreshAuthAndData } = useStore();
@@ -16,14 +17,17 @@ export function AccountPage() {
   const [pwMsg, setPwMsg] = useState('');
 
   const [showAddrForm, setShowAddrForm] = useState(false);
+  const [addrError, setAddrError] = useState('');
+  const [addrPinHint, setAddrPinHint] = useState('');
+  const addrPinReqRef = useRef(0);
   const [addrForm, setAddrForm] = useState({
     fullName: '',
     phone: '',
     line1: '',
     line2: '',
     landmark: '',
-    city: 'New Delhi',
-    state: 'Delhi',
+    city: '',
+    state: '',
     pinCode: '',
     isDefault: true,
   });
@@ -79,25 +83,66 @@ export function AccountPage() {
     }
   };
 
+  const handleAddrPinChange = async (rawVal: string) => {
+    const pin = rawVal.replace(/\D/g, '').slice(0, 6);
+    setAddrPinHint('');
+    setAddrError('');
+    setAddrForm((prev) => ({ ...prev, pinCode: pin }));
+    const reqId = ++addrPinReqRef.current;
+
+    if (pin.length < 6) return;
+    if (!/^[1-9]\d{5}$/.test(pin)) {
+      setAddrPinHint('Enter a valid 6-digit PIN starting from 1–9.');
+      return;
+    }
+
+    const quick = resolvePinQuickHint(pin);
+    if (quick) {
+      setAddrForm((prev) => ({ ...prev, pinCode: pin, city: quick.city, state: quick.state }));
+      setAddrPinHint(`Auto-filled: ${quick.city}, ${quick.state}`);
+    }
+
+    try {
+      const resolved = await apiRequest<{
+        valid: boolean;
+        city: string;
+        state: string;
+      }>(`/store/pincode/${pin}`, { omitCredentials: true });
+      if (addrPinReqRef.current !== reqId) return;
+      if (resolved.valid) {
+        setAddrForm((prev) => ({ ...prev, city: resolved.city, state: resolved.state }));
+        setAddrPinHint(`PIN verified: ${resolved.city}, ${resolved.state}`);
+      }
+    } catch {
+      if (addrPinReqRef.current !== reqId) return;
+    }
+  };
+
   const handleAddAddress = async (e: React.FormEvent) => {
     e.preventDefault();
-    await apiRequest('/auth/addresses', {
-      method: 'POST',
-      body: JSON.stringify(addrForm),
-    });
-    setShowAddrForm(false);
-    setAddrForm({
-      fullName: '',
-      phone: '',
-      line1: '',
-      line2: '',
-      landmark: '',
-      city: 'New Delhi',
-      state: 'Delhi',
-      pinCode: '',
-      isDefault: false,
-    });
-    await refreshAuthAndData();
+    setAddrError('');
+    try {
+      await apiRequest('/auth/addresses', {
+        method: 'POST',
+        body: JSON.stringify(addrForm),
+      });
+      setShowAddrForm(false);
+      setAddrPinHint('');
+      setAddrForm({
+        fullName: '',
+        phone: '',
+        line1: '',
+        line2: '',
+        landmark: '',
+        city: '',
+        state: '',
+        pinCode: '',
+        isDefault: false,
+      });
+      await refreshAuthAndData();
+    } catch (err) {
+      setAddrError(err instanceof Error ? err.message : 'Unable to save address.');
+    }
   };
 
   const handleDeleteAddress = async (id: string) => {
@@ -257,27 +302,43 @@ export function AccountPage() {
             />
             <input
               required
+              maxLength={6}
+              pattern="[1-9][0-9]{5}"
+              placeholder="6-digit PIN Code (Auto-fills City & State)"
+              value={addrForm.pinCode}
+              onChange={(e) => void handleAddrPinChange(e.target.value)}
+              className="px-3.5 py-2 text-sm rounded-xl border border-neutral-300 bg-white font-mono"
+            />
+            <input
+              required
               placeholder="City"
               value={addrForm.city}
               onChange={(e) => setAddrForm({ ...addrForm, city: e.target.value })}
               className="px-3.5 py-2 text-sm rounded-xl border border-neutral-300 bg-white"
             />
             <select
+              required
               value={addrForm.state}
               onChange={(e) => setAddrForm({ ...addrForm, state: e.target.value })}
-              className="px-3.5 py-2 text-sm rounded-xl border border-neutral-300 bg-white"
+              className="sm:col-span-2 px-3.5 py-2 text-sm rounded-xl border border-neutral-300 bg-white"
             >
-              <option value="Delhi">Delhi</option>
-              <option value="Haryana">Haryana</option>
+              <option value="">Select State / Union Territory</option>
+              {INDIA_STATES_AND_UTS.map((stateName) => (
+                <option key={stateName} value={stateName}>
+                  {stateName}
+                </option>
+              ))}
             </select>
-            <input
-              required
-              maxLength={6}
-              placeholder="6-digit PIN Code"
-              value={addrForm.pinCode}
-              onChange={(e) => setAddrForm({ ...addrForm, pinCode: e.target.value.replace(/\D/g, '') })}
-              className="px-3.5 py-2 text-sm rounded-xl border border-neutral-300 bg-white font-mono"
-            />
+            {addrPinHint && (
+              <p
+                className={`sm:col-span-2 text-xs font-medium ${
+                  addrPinHint.startsWith('Enter') ? 'text-red-600' : 'text-emerald-700'
+                }`}
+              >
+                {addrPinHint}
+              </p>
+            )}
+            {addrError && <p className="sm:col-span-2 text-xs font-medium text-red-600">{addrError}</p>}
             <label className="sm:col-span-2 flex items-center gap-2 text-xs font-medium">
               <input
                 type="checkbox"

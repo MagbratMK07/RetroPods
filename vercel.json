@@ -34,5 +34,12 @@
   "rewrites": [
     { "source": "/api/(.*)", "destination": "/api/index" },
     { "source": "/(.*)", "destination": "/index.html" }
-  ]
+  ],
+  "schedules": {
+    "reconcile-pending-payments": {
+      "schedule": "*/15 * * * *",
+      "path": "/api/payments/reconcile-stale",
+      "requestMethod": "POST"
+    }
+  }
 }

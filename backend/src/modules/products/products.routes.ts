@@ -3,8 +3,57 @@ import { prisma } from '../../db/prisma.js';
 import { NotFoundError, asyncHandler } from '../../utils/errors.js';
 import { getEffectiveVariantPrice } from '../../utils/pricing.js';
 import { productIncludeConfig, serializeProduct } from './product.serializer.js';
+import { normalizeSearchText, rankProductSuggestions, scoreProductNameMatch } from './search.helper.js';
 
 export const productsRouter = Router();
+
+productsRouter.get(
+  '/suggestions',
+  asyncHandler(async (req, res) => {
+    const query = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    const requestedLimit = Number(req.query.limit ?? 8);
+    const limit = Number.isFinite(requestedLimit)
+      ? Math.max(1, Math.min(8, Math.trunc(requestedLimit)))
+      : 8;
+
+    res.setHeader('Cache-Control', 'no-store');
+
+    if (!query) {
+      res.json({ success: true, data: { query: '', suggestions: [] } });
+      return;
+    }
+
+    const products = await prisma.product.findMany({
+      where: {
+        status: 'PUBLISHED',
+        variants: { some: { isActive: true } },
+      },
+      select: {
+        id: true,
+        slug: true,
+        name: true,
+        generation: true,
+        salesCount: true,
+        images: {
+          take: 1,
+          orderBy: [{ isPrimary: 'desc' }, { sortOrder: 'asc' }],
+          select: { url: true },
+        },
+        variants: {
+          where: { isActive: true },
+          select: {
+            priceInr: true,
+            discountedPriceInr: true,
+          },
+        },
+      },
+      orderBy: [{ salesCount: 'desc' }, { createdAt: 'desc' }],
+    });
+
+    const suggestions = rankProductSuggestions(products, query, limit);
+    res.json({ success: true, data: { query, suggestions } });
+  })
+);
 
 productsRouter.get(
   '/',
@@ -38,7 +87,12 @@ productsRouter.get(
         const hay = `${p.name} ${p.generation} ${p.description} ${p.category.name} ${p.variants
           .map((v) => `${v.storageCapacity} ${v.color} ${v.sku}`)
           .join(' ')}`.toLowerCase();
-        if (!hay.includes(search)) return false;
+        const normSearch = normalizeSearchText(search);
+        const normHay = normalizeSearchText(hay);
+        const directMatch = hay.includes(search) || (normSearch.length > 0 && normHay.includes(normSearch));
+        if (!directMatch && scoreProductNameMatch(p.name, search).score === 0) {
+          return false;
+        }
       }
 
       const activeVars = p.variants.filter((v) => v.isActive);

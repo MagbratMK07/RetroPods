@@ -34,6 +34,21 @@ export function formatStatusLabel(status: string): string {
     .replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
+export function getPaymentBadgeClasses(paymentStatus: string): string {
+  switch (paymentStatus) {
+    case 'ADVANCE_PAID':
+    case 'FULLY_PAID':
+    case 'COD_BALANCE_PENDING':
+      return 'bg-emerald-50 text-emerald-700 border border-emerald-200';
+    case 'FAILED':
+      return 'bg-red-50 text-red-700 border border-red-200';
+    case 'PENDING':
+      return 'bg-amber-50 text-amber-800 border border-amber-200';
+    default:
+      return 'bg-neutral-100 text-neutral-700 border border-neutral-200';
+  }
+}
+
 export function buildWhatsAppLink(whatsappNumber: string, message: string): string {
   let digits = whatsappNumber.replace(/\D/g, '') || '919999999999';
   if (digits.length === 10 && /^[6-9]/.test(digits)) {

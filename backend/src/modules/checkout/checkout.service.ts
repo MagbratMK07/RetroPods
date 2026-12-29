@@ -371,7 +371,7 @@ export async function captureVerifiedPayment(params: {
           throw new NotFoundError('Payment transaction not found for gateway order.');
         }
 
-        // Idempotent guard: already captured
+        // Idempotent guard: already captured or payment already completed on the order
         if (paymentTx.status === 'CAPTURED') {
           return {
             alreadyProcessed: true,
@@ -391,7 +391,8 @@ export async function captureVerifiedPayment(params: {
           );
         }
 
-        if (paymentTx.order.orderStatus === 'CANCELLED') {
+        // Only skip if order was explicitly cancelled by admin/customer AFTER payment, not merely a previously FAILED attempt recovering via late webhook
+        if (paymentTx.order.orderStatus === 'CANCELLED' && paymentTx.order.paymentStatus !== 'FAILED') {
           return {
             alreadyProcessed: true,
             oversold: false,
@@ -428,6 +429,9 @@ export async function captureVerifiedPayment(params: {
           }
         }
 
+        const wasPreviouslyFailed =
+          paymentTx.status === 'FAILED' || paymentTx.order.paymentStatus === 'FAILED';
+
         const updatedPaymentTx = await tx.paymentTransaction.update({
           where: { id: paymentTx.id },
           data: {
@@ -450,12 +454,14 @@ export async function captureVerifiedPayment(params: {
             paymentStatus: nextPaymentStatus,
             onlinePaidInr: paymentTx.amountInr,
             stockDeducted: true,
+            cancelledAt: null,
             timelineEvents: {
               create: {
                 status: 'CONFIRMED',
-                title: 'Payment Confirmed',
-                description:
-                  paymentTx.order.paymentMethod === 'COD'
+                title: wasPreviouslyFailed ? 'Late Payment Confirmed' : 'Payment Confirmed',
+                description: wasPreviouslyFailed
+                  ? `Late payment success verified (${params.gatewayOrderId}); upgraded from Failed to Paid (₹${paymentTx.amountInr}).`
+                  : paymentTx.order.paymentMethod === 'COD'
                     ? `Verified ₹${paymentTx.amountInr} COD advance online. Remaining ₹${paymentTx.order.codRemainingInr} due on delivery.`
                     : `Verified full online payment of ₹${paymentTx.amountInr}.`,
                 createdBy: params.webhookVerified ? 'GATEWAY_WEBHOOK' : 'SYSTEM',
@@ -559,7 +565,28 @@ export async function recordFailedPayment(gatewayOrderId: string, reason?: strin
     where: { gatewayOrderId },
     include: { order: true },
   });
-  if (!paymentTx || paymentTx.status === 'CAPTURED') return;
+  if (!paymentTx) return { updated: false };
+
+  const paidStatuses = new Set([
+    'ADVANCE_PAID',
+    'FULLY_PAID',
+    'COD_BALANCE_PENDING',
+    'REFUNDED',
+    'PARTIALLY_REFUNDED',
+  ]);
+
+  // Never downgrade an already captured or paid order
+  if (paymentTx.status === 'CAPTURED' || paidStatuses.has(paymentTx.order.paymentStatus)) {
+    return { updated: false, alreadyPaid: true };
+  }
+
+  // Idempotent guard if already recorded as FAILED
+  if (paymentTx.status === 'FAILED' && paymentTx.order.paymentStatus === 'FAILED') {
+    return { updated: false, alreadyFailed: true };
+  }
+
+  const nextDescription =
+    reason ?? 'Payment was declined, cancelled, or not completed; inventory was not reduced.';
 
   await prisma.$transaction([
     prisma.paymentTransaction.update({
@@ -572,15 +599,146 @@ export async function recordFailedPayment(gatewayOrderId: string, reason?: strin
     prisma.order.update({
       where: { id: paymentTx.orderId },
       data: {
+        paymentStatus: 'FAILED',
         timelineEvents: {
           create: {
             status: paymentTx.order.orderStatus,
-            title: 'Payment Attempt Failed',
-            description: reason ?? 'Payment was declined or cancelled; inventory was not reduced.',
+            title: 'Payment Failed',
+            description: nextDescription,
             createdBy: 'SYSTEM',
           },
         },
       },
     }),
   ]);
+
+  return { updated: true, orderNumber: paymentTx.order.orderNumber };
+}
+
+export async function retryOrderPayment(params: {
+  orderNumber: string;
+  userId?: string;
+  guestToken?: string;
+  publicOrigin?: string;
+}) {
+  const order = await prisma.order.findUnique({
+    where: { orderNumber: params.orderNumber.toUpperCase() },
+    include: {
+      items: true,
+      payments: { orderBy: { createdAt: 'desc' } },
+    },
+  });
+
+  if (!order) {
+    throw new NotFoundError('Order not found.');
+  }
+
+  const ownerMatch = Boolean(params.userId && order.userId === params.userId);
+  const guestMatch = Boolean(
+    order.guestAccessTokenHash &&
+      params.guestToken &&
+      crypto.timingSafeEqual(
+        Buffer.from(order.guestAccessTokenHash, 'hex'),
+        Buffer.from(hashGuestToken(params.guestToken), 'hex')
+      )
+  );
+  if (!ownerMatch && !guestMatch) {
+    throw new BadRequestError('Authorization required to retry payment for this order.', 'ORDER_ACCESS_DENIED');
+  }
+
+  const nonRetryablePaid = new Set([
+    'ADVANCE_PAID',
+    'FULLY_PAID',
+    'COD_BALANCE_PENDING',
+    'REFUNDED',
+    'PARTIALLY_REFUNDED',
+  ]);
+  if (nonRetryablePaid.has(order.paymentStatus)) {
+    throw new ConflictError('Payment for this order has already succeeded.');
+  }
+
+  // Re-verify live stock before opening a fresh payment attempt
+  for (const item of order.items) {
+    if (!item.variantId) {
+      throw new ConflictError(`${item.productNameSnapshot} is no longer available.`);
+    }
+    const variant = await prisma.productVariant.findUnique({
+      where: { id: item.variantId },
+      select: { isActive: true, stock: true },
+    });
+    if (!variant || !variant.isActive || variant.stock < item.quantity) {
+      throw new ConflictError(
+        `Insufficient stock to retry ${item.productNameSnapshot}.`,
+        'INSUFFICIENT_STOCK'
+      );
+    }
+  }
+
+  const providerName = (order.payments[0]?.provider as GatewayProviderName) ?? env.PAYMENT_GATEWAY_PROVIDER;
+  const gateway = getPaymentGateway(providerName);
+  if (!gateway.isConfigured()) {
+    throw new ConflictError(
+      `Active payment gateway (${gateway.provider}) credentials are not configured.`,
+      'PAYMENT_GATEWAY_NOT_CONFIGURED'
+    );
+  }
+
+  const resolvedAppUrl = params.publicOrigin?.startsWith('https://')
+    ? params.publicOrigin
+    : env.APP_URL;
+  const resolvedBackendUrl = params.publicOrigin?.startsWith('https://')
+    ? params.publicOrigin
+    : env.BACKEND_URL;
+
+  const gatewayOrder = await gateway.createOrder({
+    internalOrderId: order.id,
+    orderNumber: order.orderNumber,
+    amountInr: order.onlinePayableInr,
+    purpose: order.paymentMethod === 'COD' ? 'COD_ADVANCE' : 'FULL_PAYMENT',
+    customer: {
+      id: order.userId ?? `guest_${order.orderNumber}`,
+      name: order.customerName,
+      email: order.customerEmail,
+      phone: order.customerPhone,
+    },
+    returnUrl: `${resolvedAppUrl}/checkout/status?orderNumber=${encodeURIComponent(
+      order.orderNumber
+    )}${params.guestToken ? `&token=${encodeURIComponent(params.guestToken)}` : ''}`,
+    notifyUrl: `${resolvedBackendUrl}/api/payments/webhook/${gateway.provider}`,
+  });
+
+  await prisma.$transaction([
+    prisma.paymentTransaction.create({
+      data: {
+        orderId: order.id,
+        provider: gatewayOrder.provider,
+        environment: gatewayOrder.environment,
+        gatewayOrderId: gatewayOrder.gatewayOrderId,
+        gatewaySessionId: gatewayOrder.paymentSessionId ?? null,
+        amountInr: gatewayOrder.amountInr,
+        currency: 'INR',
+        purpose: order.paymentMethod === 'COD' ? 'COD_ADVANCE' : 'FULL_PAYMENT',
+        status: 'CREATED',
+      },
+    }),
+    prisma.order.update({
+      where: { id: order.id },
+      data: {
+        paymentStatus: 'PENDING',
+        timelineEvents: {
+          create: {
+            status: order.orderStatus,
+            title: 'Payment Retry Initiated',
+            description: `New gateway session created (${gatewayOrder.gatewayOrderId}).`,
+            createdBy: 'CUSTOMER',
+          },
+        },
+      },
+    }),
+  ]);
+
+  return {
+    orderNumber: order.orderNumber,
+    payment: gatewayOrder,
+  };
 }
