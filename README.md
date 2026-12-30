@@ -192,10 +192,9 @@ All external services degrade **honestly** (recording `NOT_CONFIGURED` or showin
 
 ## 10. Delivery Coverage & GST Configuration
 
-- **Initial Warehouse:** Delhi.
-- **Active Delivery:** Delhi PIN codes (`110001`–`110099`), flat **₹99** shipping.
-- **Haryana:** Visible in storefront/checkout selector, **checkout disabled** until the store owner enters a valid 15-character **GSTIN**, legal business name, checks **GSTIN Configured**, confirms **Tax Professional Reviewed Interstate Rules**, and enables Haryana checkout in `/admin` -> **Store & GST Settings**.
-- **Receipts:** Prior to GST configuration, customer receipts are titled **ORDER RECEIPT** with no GSTIN and no GST tax breakup.
+- **Warehouse:** New Delhi.
+- **Active Delivery:** Pan-India across all **28 states and 8 union territories** with 6-digit PIN auto-fill and flat **₹99** shipping.
+- **Receipts:** Prior to GST configuration in `/admin`, customer receipts are titled **ORDER RECEIPT** with no GSTIN and no GST tax breakup.
 
 ---
 
@@ -237,3 +236,10 @@ The automated test suite verifies:
    - Serverless functions run in Mumbai (`bom1`) with Fluid Compute enabled alongside static CDN caching for `/assets/*` and public catalog/store APIs.
 4. **Shiprocket Integration:**
    - Extend `ShiprocketProvider` in `backend/src/integrations/shipping/shipping.provider.ts` using `SHIPROCKET_EMAIL` and `SHIPROCKET_PASSWORD` when ready to automate courier AWB generation.
+
+---
+
+## 13. Creator & Contributors
+
+- **Creator:** [@MagbratMK07](https://github.com/MagbratMK07) (`MagBratMK07`)
+- **Contributor:** [@vikasjaat2213-creator](https://github.com/vikasjaat2213-creator)

@@ -3,6 +3,13 @@
   "version": "1.0.0",
   "private": true,
   "description": "RetroPods — Premium Apple iPod E-Commerce Platform",
+  "author": "MagBratMK07",
+  "contributors": [
+    {
+      "name": "vikasjaat2213-creator",
+      "url": "https://github.com/vikasjaat2213-creator"
+    }
+  ],
   "engines": {
     "node": "22.x"
   },
